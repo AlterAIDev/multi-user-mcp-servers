@@ -16,6 +16,7 @@ import {
   hostedWorker,
   isAllowed,
   loadPending,
+  newestDelegatedKey,
   parseAllowedUsers,
   providerOptions,
   savePending,
@@ -268,6 +269,18 @@ test("allowed users: ids, emails, a whole @domain, or *; an empty list refuses e
   assert.equal(allowed("*", { sub: "anyone" }), true);
   assert.equal(allowed("", ANA), false);
   assert.deepEqual([...parseAllowedUsers(" user_1, ,A@B.com ")], ["user_1", "a@b.com"]);
+});
+
+test("an API-key sign-in uses only a key the person delegated, never one the agent owns", () => {
+  const key = (grantId: string, createdAt: string, over: object = {}) =>
+    ({ grantKind: "managed_secret", accessVia: "ms_delegation", managedSecretSlug: "stripe", grantId, createdAt, ...over }) as never;
+  const shared = key("grant_shared", "2026-12-05T00:00:00Z", { accessVia: "ownership" });
+  const otherProvider = key("grant_other", "2026-12-05T00:00:00Z", { managedSecretSlug: "stripe-live" });
+  const oauth = key("grant_oauth", "2026-12-05T00:00:00Z", { grantKind: "oauth", accessVia: "oauth_delegation" });
+  assert.equal(newestDelegatedKey([shared, otherProvider, oauth], "stripe"), null, "asks the person to connect instead");
+  const older = key("grant_old", "2026-12-01T00:00:00Z");
+  const newer = key("grant_new", "2026-12-02T00:00:00Z");
+  assert.deepEqual(newestDelegatedKey([shared, older, newer, otherProvider], "stripe"), { grantId: "grant_new" });
 });
 
 test("a poll from another browser is refused by the state binding", async () => {

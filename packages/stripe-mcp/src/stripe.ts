@@ -44,6 +44,16 @@ export interface StripePaymentIntent {
   customer?: string | null;
   description?: string | null;
   created?: number;
+  /** The charge id, or the charge itself when the request expands `latest_charge`. */
+  latest_charge?: string | StripeCharge | null;
+}
+
+export interface StripeCharge {
+  id: string;
+  currency?: string | null;
+  paid?: boolean;
+  amount_captured?: number;
+  amount_refunded?: number;
 }
 
 export interface StripeRefund {
@@ -62,6 +72,11 @@ export function encodeFormBody(fields: Record<string, string | number | boolean 
     if (value !== undefined) params.append(key, String(value));
   }
   return new TextEncoder().encode(params.toString());
+}
+
+/** What is left to refund on a charge, in the smallest currency unit. */
+export function refundable(charge: StripeCharge): number {
+  return charge.paid ? Math.max(0, (charge.amount_captured ?? 0) - (charge.amount_refunded ?? 0)) : 0;
 }
 
 export function formatMoney(amount?: number | null, currency?: string | null): string {
@@ -113,13 +128,27 @@ export function formatSubscription(sub: StripeSubscription): string {
   return `[Subscription ${sub.id} · ${sub.status ?? "unknown"}]${meta.length ? `\n  ${meta.join(" · ")}` : ""}`;
 }
 
+/** How much of a payment was refunded, read from its expanded latest charge (0 when unknown). */
+export function refundedAmount(pi: StripePaymentIntent): number {
+  const charge = pi.latest_charge;
+  return charge && typeof charge === "object" ? (charge.amount_refunded ?? 0) : 0;
+}
+
 export function formatPaymentIntent(pi: StripePaymentIntent): string {
+  // A refunded payment keeps the status "succeeded": the refund is on its charge.
+  const refunded = refundedAmount(pi);
+  const refundNote =
+    refunded <= 0
+      ? ""
+      : refunded >= (pi.amount ?? 0)
+        ? " · fully refunded"
+        : ` · ${formatMoney(refunded, pi.currency)} refunded`;
   const meta = [
     pi.customer ? `customer: ${pi.customer}` : undefined,
     pi.description ? truncate(pi.description, 200) : undefined,
     formatUnix(pi.created),
   ].filter(Boolean);
-  return `[PaymentIntent ${pi.id} · ${pi.status ?? "unknown"}] ${formatMoney(pi.amount, pi.currency)}${meta.length ? `\n  ${meta.join(" · ")}` : ""}`;
+  return `[PaymentIntent ${pi.id} · ${pi.status ?? "unknown"}${refundNote}] ${formatMoney(pi.amount, pi.currency)}${meta.length ? `\n  ${meta.join(" · ")}` : ""}`;
 }
 
 export function errorDetail(body: string): string {

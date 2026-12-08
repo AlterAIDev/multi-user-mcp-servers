@@ -34,8 +34,11 @@ import type {
   OAuthProviderOptions,
 } from "@cloudflare/workers-oauth-provider";
 import { Agent, App } from "@alter-ai/alter-sdk";
+import type { UnifiedGrantListResult } from "@alter-ai/alter-sdk";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+
+type UnifiedGrant = UnifiedGrantListResult["grants"][number];
 
 export const MCP_PATH = "/mcp";
 const AUTHORIZE_PATH = "/authorize";
@@ -63,6 +66,11 @@ export interface HostedEnv {
   ALTER_SIGNIN_KEY: string;
   /** Who may sign in: user ids, emails, @domains, or * for anyone the identity provider signs in. */
   ALLOWED_USERS: string;
+  /**
+   * Optional: the slug of a managed-secret provider in Alter. When set, each
+   * person connects their own API key for it instead of an OAuth account.
+   */
+  ALTER_KEY_PROVIDER?: string;
 }
 
 /** What the client's token carries: who signed in and which of their connections the tools use. */
@@ -134,6 +142,8 @@ export function alterSignIn(apiKey: string): SignIn {
         if (name === "ConnectTimeoutError") return { status: "pending" };
         // Alter answered 503 while syncing the identity: try again.
         if (name === "BackendError" && (error as { statusCode?: number }).statusCode === 503) return { status: "pending" };
+        // Record why, for the operator: the page shows only a generic message.
+        console.warn("Alter sign-in failed:", name || "Error", error instanceof Error ? error.message : String(error));
         return { status: "failed", message: "The sign-in failed or expired. Start again from your MCP client." };
       }
     },
@@ -163,6 +173,33 @@ export function alterAccess(env: Pick<HostedEnv, "ALTER_AGENT_API_KEY" | "ALTER_
       await agent.close();
       await app?.close();
     },
+  };
+}
+
+/**
+ * The newest key this person delegated to the agent. A key the agent itself
+ * owns is listed for every person, so it is never used: everyone would share it.
+ */
+export function newestDelegatedKey(grants: readonly UnifiedGrant[], slug: string): { grantId: string } | null {
+  const mine = grants
+    .filter((grant) => grant.grantKind === "managed_secret" && grant.accessVia === "ms_delegation" && grant.managedSecretSlug === slug)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return mine[0] ? { grantId: mine[0].grantId } : null;
+}
+
+/** Access with each person's own API key: they enter it on Alter's page, so this server never sees it. */
+export function alterKeyAccess(env: Pick<HostedEnv, "ALTER_AGENT_API_KEY">, slug: string): Access {
+  const agent = new Agent({ apiKey: env.ALTER_AGENT_API_KEY });
+  return {
+    async find(userToken) {
+      const page = await agent.listGrants({ providerId: slug, status: "active", endUserToken: userToken });
+      return newestDelegatedKey(page.grants, slug);
+    },
+    async connect(userToken) {
+      const session = await agent.createManagedSecretConnectSession({ provider: slug, userToken });
+      return session.connectUrl;
+    },
+    close: () => agent.close(),
   };
 }
 
@@ -483,7 +520,10 @@ type WorkerEnv = Omit<HostedEnv, "OAUTH_PROVIDER">;
 export function providerOptions<E extends WorkerEnv>(origin: string, config: HostedConfig<E>, deps?: HostedDeps): OAuthProviderOptions<E> {
   const resolved: HostedDeps = deps ?? {
     signIn: (env) => alterSignIn(env.ALTER_SIGNIN_KEY),
-    access: (env) => alterAccess(env, config.provider),
+    access: (env) => {
+      const keyProvider = env.ALTER_KEY_PROVIDER?.trim();
+      return keyProvider ? alterKeyAccess(env, keyProvider) : alterAccess(env, config.provider);
+    },
   };
   return {
     apiRoute: MCP_PATH,
