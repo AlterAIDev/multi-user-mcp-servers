@@ -4,6 +4,12 @@ All notable changes to the Alter multi-user MCP servers are documented here.
 
 ## Unreleased
 
+- Hosted servers can use each person's own API key instead of OAuth: set `ALTER_KEY_PROVIDER` to a managed-secret provider's slug, and sign-in asks each person for their key on Alter's page.
+- `@alter-ai/stripe-mcp`: `create_refund` always sends an amount. A full refund first reads what is left on the payment, so amount-based policies can judge it and approvers see the figure.
+- `@alter-ai/stripe-mcp`: `create_refund` runs as Alter's managed Stripe operation (`stripe.postrefunds`), so a refund a policy holds for approval shows the approver its payment and amount; a raw form body cannot be held. The shared Alter caller takes an optional managed `operation` for this.
+- `@alter-ai/stripe-mcp`: `list_payment_intents` shows which payments were refunded, fully or in part (a refunded payment keeps the status `succeeded`).
+- Hosted servers log why an Alter sign-in failed; the page still shows only a generic message.
+
 ## 0.1.0 (2026-12-01)
 
 Initial public release — all 12 `@alter-ai/*-mcp@0.1.0` packages published to npm (with Sigstore provenance) and registered in the Official MCP Registry (`io.github.AlterAIDev/*-mcp`).

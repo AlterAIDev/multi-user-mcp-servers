@@ -3,6 +3,7 @@
   //   npx wrangler secret put ALTER_AGENT_API_KEY   # the agent's key
   //   npx wrangler secret put ALTER_SIGNIN_KEY      # Alter app key: idp_users:read/write, connect:initiate, grants:write
   //   npx wrangler secret put ALLOWED_USERS         # user ids, emails, @domain, or *
+  //   npx wrangler secret put ALTER_KEY_PROVIDER    # optional: each person's own Stripe API key instead of OAuth (see README)
   "$schema": "../../node_modules/wrangler/config-schema.json",
   "name": "alter-stripe-mcp",
   "main": "src/worker.ts",
