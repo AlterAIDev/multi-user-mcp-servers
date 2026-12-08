@@ -18,7 +18,7 @@ A multi-user Stripe MCP server for AI agents that reads balances, customers, inv
 | `get_customer` | Reads one Stripe customer by id (`cus_...`) | Allowed |
 | `list_invoices` | Lists invoices filtered by customer or status | Allowed |
 | `list_subscriptions` | Lists subscriptions filtered by customer or status | Allowed |
-| `list_payment_intents` | Lists recent payment intents | Allowed |
+| `list_payment_intents` | Lists recent payment intents and how much of each was refunded | Allowed |
 | `create_customer` | Creates a new Stripe customer | **Held until finance/owner approves** |
 | `create_invoice` | Creates a draft invoice for a customer | **Held until finance/owner approves** |
 | `send_invoice` | Finalizes and emails an invoice to a customer | **Held until finance/owner approves** |
@@ -91,6 +91,42 @@ npx wrangler secret put ALLOWED_USERS
 
 Connect clients to `https://alter-stripe-mcp.<your-subdomain>.workers.dev/mcp`.
 
+## Each person's own Stripe API key (instead of OAuth)
+
+Hosted, the server can use a Stripe API key per person, with no Stripe Connect setup. At sign-in, each person enters their own key on Alter's page and approves the agent's use of it. The key goes to Alter, never to this server or the AI client.
+
+**1. Add Stripe as a managed secret, with no key of its own, and an agent that may use it.** The slug is printed in the `slug` field (`stripe` below):
+
+```bash
+alter managed-secrets create --app <app-id> --name Stripe --template stripe --allowed-host api.stripe.com
+
+alter agents create --app <app-id> --name finance-agent \
+  --scopes '{"managed_secret_slugs":["stripe"]}' --output json | jq -r '.api_key'
+```
+
+**2. Deploy as above, and name the slug.** In this mode `ALTER_SIGNIN_KEY` needs only `idp_users:read,idp_users:write`:
+
+```bash
+npx wrangler secret put ALTER_KEY_PROVIDER   # stripe
+```
+
+**3. Give each person their own limits.** The agent may only read and refund; one person is read-only; another refunds up to $50.00 alone and needs approval above that (amounts are in cents):
+
+```bash
+echo '{"families": ["read"], "operations": ["PostRefunds"]}' | \
+  alter policy rules create --app <app-id> --agent <agent-id> --type operation_allowlist --body - --name "Read and refund only"
+
+echo '{"when": {"agent_id": "<agent-id>", "family": ["write", "payment", "send", "delete", "admin"]}, "effect": "deny"}' | \
+  alter policy rules create --app <app-id> --user <read-only-user-id> --body - --name "Read-only"
+
+echo '{"effect": "require_approval", "when": {"agent_id": "<agent-id>", "match": {"operations": ["PostRefunds"]}, "params": [{"name": "amount", "op": "gt", "value": 5000}]}, "approval": {"approvers": ["finance-lead@example.com"], "channels": ["email"], "expires_in_seconds": 3600}}' | \
+  alter policy rules create --app <app-id> --user <refunds-user-id> --type require_approval --body - --name "Approve refunds over 50.00"
+```
+
+`create_refund` always sends an amount: for a full refund it first reads what is left on the payment, so the rule can judge it and the approver sees the figure. The limit applies to each refund, not to their total.
+
+To try it with two Stripe test accounts, fill each one with sample payments using [`scripts/seed-demo.mjs`](scripts/seed-demo.mjs).
+
 ## Configuration
 
 | Variable | Required | Meaning |
@@ -98,6 +134,7 @@ Connect clients to `https://alter-stripe-mcp.<your-subdomain>.workers.dev/mcp`.
 | `ALTER_AGENT_API_KEY` | yes | The agent's key from step 3 |
 | `ALTER_ACCOUNT` | no | Which Stripe account to use when more than one is delegated |
 | `ALTER_GRANT_ID` | no | Use this exact grant instead of resolving by provider (not with `ALTER_ACCOUNT`) |
+| `ALTER_KEY_PROVIDER` | no | Hosted only: the slug of the managed-secret provider each person stores their own Stripe key under |
 
 ## FAQ
 

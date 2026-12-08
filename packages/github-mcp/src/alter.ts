@@ -58,6 +58,14 @@ export interface ProxyArgs {
   json?: unknown;
   /** Raw bytes (a file or a multipart body); set its Content-Type in `headers`. Not with `json`. */
   body?: Uint8Array;
+  /**
+   * Run this managed operation instead of the raw request: Alter builds the
+   * request from `arguments` (`path`, `query`, `body`), so policies and an
+   * approver can read every field. Use it where the raw body would be opaque to
+   * an approval, such as a form-encoded body. `method` and `url` still
+   * describe the call.
+   */
+  operation?: { integration: string; version: string; id: string; arguments: Record<string, unknown> };
   headers?: Record<string, string>;
   /** Shown to the approver when a policy holds the request. */
   reason?: string;
@@ -94,18 +102,29 @@ export function createAlterCaller(
 
   return {
     async proxy(args) {
-      const result = await agent.proxyRequest({
-        method: args.method,
-        url: args.url,
-        ...grant,
-        ...(args.pathParams ? { pathParams: args.pathParams } : {}),
-        ...(args.queryParams ? { queryParams: args.queryParams } : {}),
-        ...(args.json !== undefined ? { json: args.json } : {}),
-        ...(args.body !== undefined ? { body: args.body } : {}),
-        ...(args.headers ? { extraHeaders: args.headers } : {}),
-        ...(args.reason ? { reason: args.reason } : {}),
-        context: { tool: args.tool, framework: "mcp", server: serverName },
-      });
+      const context = { tool: args.tool, framework: "mcp", server: serverName };
+      const result = args.operation
+        ? await agent.integrations.execute({
+            integration: args.operation.integration,
+            version: args.operation.version,
+            operation: args.operation.id,
+            arguments: args.operation.arguments,
+            ...grant,
+            ...(args.reason ? { reason: args.reason } : {}),
+            context,
+          })
+        : await agent.proxyRequest({
+            method: args.method,
+            url: args.url,
+            ...grant,
+            ...(args.pathParams ? { pathParams: args.pathParams } : {}),
+            ...(args.queryParams ? { queryParams: args.queryParams } : {}),
+            ...(args.json !== undefined ? { json: args.json } : {}),
+            ...(args.body !== undefined ? { body: args.body } : {}),
+            ...(args.headers ? { extraHeaders: args.headers } : {}),
+            ...(args.reason ? { reason: args.reason } : {}),
+            context,
+          });
       if (result instanceof PendingApproval) {
         const urls = result.gates.map((gate) => gate.approvalUrl);
         return {

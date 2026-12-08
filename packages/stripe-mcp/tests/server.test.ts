@@ -62,7 +62,26 @@ test("get_balance, search_customers and list_invoices format amounts cleanly", a
   assert.equal(calls[2]?.queryParams?.customer, "cus_12345");
 });
 
-test("create_refund encodes application/x-www-form-urlencoded and returns approval holds", async () => {
+test("list_payment_intents shows which payments were refunded", async () => {
+  const { caller, calls } = fakeCaller(() =>
+    json({
+      data: [
+        { id: "pi_full1", amount: 48000, currency: "usd", status: "succeeded", latest_charge: { id: "ch_1", amount_refunded: 48000 } },
+        { id: "pi_part1", amount: 4500, currency: "usd", status: "succeeded", latest_charge: { id: "ch_2", amount_refunded: 2000 } },
+        { id: "pi_none1", amount: 2000, currency: "usd", status: "succeeded", latest_charge: { id: "ch_3", amount_refunded: 0 } },
+        { id: "pi_unexp1", amount: 3000, currency: "usd", status: "succeeded", latest_charge: "ch_4" },
+      ],
+    }),
+  );
+  const out = textOf(await (await connect(caller)).callTool({ name: "list_payment_intents", arguments: {} }));
+  assert.match(out, /pi_full1 · succeeded · fully refunded\] 480\.00 USD/);
+  assert.match(out, /pi_part1 · succeeded · 20\.00 USD refunded\] 45\.00 USD/);
+  assert.match(out, /pi_none1 · succeeded\] 20\.00 USD/);
+  assert.match(out, /pi_unexp1 · succeeded\] 30\.00 USD/);
+  assert.equal(calls[0]?.queryParams?.["expand[]"], "data.latest_charge");
+});
+
+test("create_refund runs as Alter's managed refund operation and returns approval holds", async () => {
   const { caller, calls } = fakeCaller(() => ({
     kind: "pending",
     approvalId: "ap_stripe_1",
@@ -83,7 +102,40 @@ test("create_refund encodes application/x-www-form-urlencoded and returns approv
   );
   assert.match(held, /Held for approval/);
   assert.match(held, /ap_stripe_1/);
-  assert.equal(calls[0]?.headers?.["Content-Type"], "application/x-www-form-urlencoded");
-  assert.equal(new TextDecoder().decode(calls[0]?.body), "payment_intent=pi_3ABC123&amount=2500&reason=requested_by_customer");
+  assert.equal(calls[0]?.body, undefined, "no raw body: an approval cannot hold one");
+  assert.deepEqual(calls[0]?.operation, {
+    integration: "stripe",
+    version: "2026-10-28",
+    id: "stripe.postrefunds",
+    arguments: { body: { payment_intent: "pi_3ABC123", amount: 2500, reason: "requested_by_customer" } },
+  });
   assert.equal(calls[0]?.tool, "stripe.create_refund");
+});
+
+test("a full refund sends the amount left, so an amount policy can judge it", async () => {
+  const charges = [
+    { id: "ch_failed1", paid: false, amount_captured: 0, amount_refunded: 0 },
+    { id: "ch_paid1", paid: true, amount_captured: 48000, amount_refunded: 3000 },
+  ];
+  const { caller, calls } = fakeCaller((args) => {
+    if (args.method === "POST") return json({ id: "re_12345", status: "succeeded", amount: 45000, currency: "usd" });
+    return json(args.pathParams?.charge ? charges[1] : { data: charges });
+  });
+  const client = await connect(caller);
+
+  const byIntent = textOf(await client.callTool({ name: "create_refund", arguments: { payment_intent: "pi_3ABC123" } }));
+  assert.match(byIntent, /Refund re_12345 \(succeeded\): 450\.00 USD/);
+  assert.equal(calls[0]?.queryParams?.payment_intent, "pi_3ABC123");
+  assert.deepEqual(calls[1]?.operation?.arguments, { body: { payment_intent: "pi_3ABC123", amount: 45000 } });
+
+  await client.callTool({ name: "create_refund", arguments: { charge: "ch_paid1" } });
+  assert.deepEqual(calls[3]?.operation?.arguments, { body: { charge: "ch_paid1", amount: 45000 } });
+});
+
+test("a full refund stops when nothing is left or the amount cannot be read", async () => {
+  const spent = fakeCaller(() => json({ data: [{ id: "ch_paid1", paid: true, amount_captured: 2000, amount_refunded: 2000 }] }));
+  assert.match(textOf(await (await connect(spent.caller)).callTool({ name: "create_refund", arguments: { payment_intent: "pi_3ABC123" } })), /Nothing is left to refund/);
+  const held = fakeCaller(() => ({ kind: "pending", approvalId: "ap_1", approvalUrls: ["https://w"], expiresAt: "2026-12-09T00:00:00.000Z" }));
+  assert.match(textOf(await (await connect(held.caller)).callTool({ name: "create_refund", arguments: { payment_intent: "pi_3ABC123" } })), /Pass amount/);
+  assert.ok([...spent.calls, ...held.calls].every((call) => call.method === "GET"), "no refund was attempted");
 });
