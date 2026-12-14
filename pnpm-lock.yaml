@@ -19,6 +19,25 @@ importers:
         specifier: 5.9.3
         version: 5.9.3
 
+  packages/apollo-mcp:
+    dependencies:
+      '@alter-ai/alter-sdk':
+        specifier: ^0.35.2
+        version: 0.35.2
+      '@modelcontextprotocol/sdk':
+        specifier: ^1.32.1
+        version: 1.32.2(zod@4.6.7)
+      zod:
+        specifier: ^4.6.6
+        version: 4.6.7
+    devDependencies:
+      '@cloudflare/workers-oauth-provider':
+        specifier: 1.2.4
+        version: 1.2.4
+      wrangler:
+        specifier: 4.162.0
+        version: 4.162.0(@types/node@22.10.0)
+
   packages/github-mcp:
     dependencies:
       '@alter-ai/alter-sdk':

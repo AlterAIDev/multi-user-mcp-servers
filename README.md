@@ -6,7 +6,7 @@
 
 **Shared service accounts are why multi-user agents fail security review.** These MCP servers **never hold the provider token**. One server serves Alice and Bob with full isolation, server-side policy, human approvals the client cannot skip, and per-person audit logs.
 
-Unlike a gateway that still uses a shared upstream credential, each server makes the actual API call as the signed-in user. **12 open-source, secure servers** built on [Alter](https://alterauth.com?utm_source=github&utm_medium=readme&utm_campaign=multi-user-mcp-servers) — run locally, deploy on Cloudflare Workers (OAuth 2.1), or host both the MCP servers and Alter together in your own infrastructure (or have us host both). Official APIs only. See the [75-second Alice-vs-Bob walkthrough](docs/demo-script.md).
+Unlike a gateway that still uses a shared upstream credential, each server makes the actual API call as the signed-in user. **13 open-source, secure servers** built on [Alter](https://alterauth.com?utm_source=github&utm_medium=readme&utm_campaign=multi-user-mcp-servers) — run locally, deploy on Cloudflare Workers (OAuth 2.1), or host both the MCP servers and Alter together in your own infrastructure (or have us host both). Official APIs only. See the [75-second Alice-vs-Bob walkthrough](docs/demo-script.md).
 
 ## Two users, one server, full isolation
 
@@ -47,12 +47,12 @@ Secrets on the server:   ALTER_AGENT_API_KEY + ALTER_SIGNIN_KEY (zero provider t
 
 - **Productivity & Comms:** [Slack](packages/slack-mcp) · [Gmail](packages/gmail-mcp) · [Google Calendar](packages/google-calendar-mcp) · [Google Drive](packages/google-drive-mcp) · [Notion](packages/notion-mcp)
 - **Engineering:** [GitHub](packages/github-mcp) · [Linear](packages/linear-mcp) · [Jira](packages/jira-mcp)
-- **GTM & Finance:** [HubSpot](packages/hubspot-mcp) · [Stripe](packages/stripe-mcp) · [LinkedIn](packages/linkedin-mcp) · [X](packages/x-mcp)
+- **GTM & Finance:** [Apollo](packages/apollo-mcp) · [HubSpot](packages/hubspot-mcp) · [Stripe](packages/stripe-mcp) · [LinkedIn](packages/linkedin-mcp) · [X](packages/x-mcp)
 
 > **Human approvals right in Slack:** Pair any server above with [`slack-approvals`](packages/slack-approvals) to send held actions (emails, DMs, PR merges, Stripe refunds) straight to Slack with exact payload previews and **Approve / Deny** buttons — human approval where your team already works.
 
 <details>
-<summary>Full tool &amp; default approval catalog (all 12 servers)</summary>
+<summary>Full tool &amp; default approval catalog (all 13 servers)</summary>
 
 | Server | Package | Tools | Held for approval |
 |---|---|---|---|
@@ -66,6 +66,7 @@ Secrets on the server:   ALTER_AGENT_API_KEY + ALTER_SIGNIN_KEY (zero provider t
 | [GitHub](packages/github-mcp) | `@alter-ai/github-mcp` | `list_repos`, `search_issues`, `get_issue`, `list_pull_requests`, `get_pull_request`, `get_file_contents`, `create_issue`, `comment_on_issue`, `create_pull_request`, `merge_pull_request`, `check_approval` | Comments, PRs and merges |
 | [Linear](packages/linear-mcp) | `@alter-ai/linear-mcp` | `get_viewer`, `list_teams`, `search_issues`, `get_issue`, `create_issue`, `update_issue`, `add_comment`, `check_approval` | Issue creates, updates and comments |
 | [Jira](packages/jira-mcp) | `@alter-ai/jira-mcp` | `list_sites`, `list_projects`, `search_issues`, `get_issue`, `list_transitions`, `create_issue`, `update_issue`, `add_comment`, `transition_issue`, `check_approval` | Issue creates, updates, comments and transitions |
+| [Apollo](packages/apollo-mcp) | `@alter-ai/apollo-mcp` | `search_people`, `search_contacts`, `get_contact`, `search_accounts`, `get_account`, `list_lists`, `list_contact_stages`, `list_custom_fields`, `search_tasks`, `list_deals`, `create_contact`, `update_contact`, `update_contact_stages`, `add_to_list`, `remove_from_list`, `create_account`, `update_account`, `create_task`, `create_deal`, `update_deal`, `enrich_person`, `check_approval` | Credit-spending enrichment |
 | [HubSpot](packages/hubspot-mcp) | `@alter-ai/hubspot-mcp` | `search_records`, `list_records`, `get_record`, `create_contact`, `update_contact`, `create_deal`, `update_deal`, `create_ticket`, `update_ticket`, `check_approval` | Contact, deal and ticket writes |
 | [Stripe](packages/stripe-mcp) | `@alter-ai/stripe-mcp` | `get_balance`, `search_customers`, `get_customer`, `list_invoices`, `list_subscriptions`, `list_payment_intents`, `create_customer`, `create_invoice`, `send_invoice`, `create_refund`, `check_approval` | Refunds, invoices and customer creates |
 
@@ -97,7 +98,7 @@ Reads run automatically with no prompt fatigue. Approve held actions in the Alte
 claude mcp add --transport http alter-onboarding https://mcp.alterauth.com/mcp
 ```
 
-**Or run manually:** follow **Set up** in any package README to get an `ALTER_AGENT_API_KEY` (need a 5-minute free-tier test IdP? See [docs/idp-quickstart.md](docs/idp-quickstart.md)), then connect locally with `npx` (works with all 12 `@alter-ai/*-mcp` packages) or deploy to Cloudflare Workers for your whole team:
+**Or run manually:** follow **Set up** in any package README to get an `ALTER_AGENT_API_KEY` (need a 5-minute free-tier test IdP? See [docs/idp-quickstart.md](docs/idp-quickstart.md)), then connect locally with `npx` (works with all 13 `@alter-ai/*-mcp` packages) or deploy to Cloudflare Workers for your whole team:
 
 ```bash
 claude mcp add gmail --env ALTER_AGENT_API_KEY=<agent key> -- npx -y @alter-ai/gmail-mcp
@@ -105,7 +106,7 @@ claude mcp add gmail --env ALTER_AGENT_API_KEY=<agent key> -- npx -y @alter-ai/g
 
 ## Build your own MCP server (130+ Alter providers)
 
-These 12 servers are examples of one reusable pattern: an MCP server that holds only an Alter agent key and proxies every call through Alter. You can build a secure, multi-user MCP server for **any of the [130+ providers in Alter](https://alterauth.com/integrations/)** in minutes.
+These 13 servers are examples of one reusable pattern: an MCP server that holds only an Alter agent key and proxies every call through Alter. You can build a secure, multi-user MCP server for **any of the [130+ providers in Alter](https://alterauth.com/integrations/)** in minutes.
 
 ### Option 1 — Clone a server in this repo (includes local stdio + Cloudflare Workers OAuth 2.1)
 

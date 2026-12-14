@@ -71,6 +71,17 @@ const TOOL_TITLES: Record<string, string> = {
   "stripe.send_invoice": "Send a Stripe invoice",
   "stripe.create_invoice": "Create a Stripe invoice",
   "stripe.create_customer": "Create a Stripe customer",
+  "apollo.create_contact": "Create an Apollo contact",
+  "apollo.update_contact": "Update an Apollo contact",
+  "apollo.update_contact_stages": "Change Apollo contact stages",
+  "apollo.add_to_list": "Add records to an Apollo list",
+  "apollo.remove_from_list": "Remove records from an Apollo list",
+  "apollo.create_account": "Create an Apollo account",
+  "apollo.update_account": "Update an Apollo account",
+  "apollo.create_task": "Create an Apollo task",
+  "apollo.create_deal": "Create an Apollo deal",
+  "apollo.update_deal": "Update an Apollo deal",
+  "apollo.enrich_person": "Enrich a person in Apollo (spends credits)",
 };
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
@@ -112,6 +123,17 @@ function formatBytes(size: number): string {
 /** The request's content as labelled sections, from what Alter will send. */
 export function contentSections(summary: Readonly<Record<string, unknown>>): { label: string; text: string }[] {
   const body = record(summary.body_as_sent) ?? record(record(summary.request_as_sent)?.body);
+  if (str(summary.provider_id) === "apollo") {
+    // Apollo takes some writes (stage changes, people enrichment) entirely in the query string.
+    const entries = body
+      ? Object.entries(body)
+          .filter(([, value]) => value !== null && value !== undefined && value !== "")
+          .map(([key, value]) => `${key}: ${typeof value === "string" ? value : JSON.stringify(value)}`)
+      : Object.entries(record(summary.request_as_sent) ?? {})
+          .filter(([key]) => key.startsWith("query"))
+          .map(([key, value]) => `${key.replace(/^query\./, "")}: ${String(value)}`);
+    if (entries.length) return [{ label: `Apollo (${str(summary.path_summary) ?? "request"})`, text: entries.join("\n") }];
+  }
   if (!body) {
     return [
       {

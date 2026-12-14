@@ -1,0 +1,73 @@
+{
+  "name": "@alter-ai/apollo-mcp",
+  "mcpName": "io.github.AlterAIDev/apollo-mcp",
+  "version": "0.1.0",
+  "description": "Multi-user Apollo.io MCP server where the server never holds an Apollo key: search people, contacts, accounts, tasks and deals, and update contact stages, lists, custom fields, tasks and deals in each person's own Apollo account, with credit-spending enrichment held for approval and every call audited, backed by Alter.",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "author": "Alter AI <oss@alterauth.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AlterAIDev/multi-user-mcp-servers.git",
+    "directory": "packages/apollo-mcp"
+  },
+  "homepage": "https://github.com/AlterAIDev/multi-user-mcp-servers/tree/main/packages/apollo-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/AlterAIDev/multi-user-mcp-servers/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "alter-apollo-mcp": "./dist/index.js"
+  },
+  "main": "./dist/server.js",
+  "types": "./dist/server.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/server.d.ts",
+      "import": "./dist/server.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
+    "test": "tsc -p tsconfig.test.json && node --test dist-test/tests/*.test.js",
+    "clean": "rm -rf dist dist-test",
+    "prepublishOnly": "pnpm run clean && pnpm run typecheck && pnpm run test && pnpm run build"
+  },
+  "dependencies": {
+    "@alter-ai/alter-sdk": "^0.35.2",
+    "@modelcontextprotocol/sdk": "^1.32.1",
+    "zod": "^4.6.6"
+  },
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "apollo",
+    "apollo-io",
+    "apollo-mcp",
+    "sales",
+    "crm",
+    "prospecting",
+    "ai-agents",
+    "human-in-the-loop",
+    "multi-user",
+    "oauth",
+    "zero-trust",
+    "alter"
+  ],
+  "devDependencies": {
+    "@cloudflare/workers-oauth-provider": "1.2.4",
+    "wrangler": "4.162.0"
+  }
+}
