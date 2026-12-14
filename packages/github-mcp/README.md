@@ -88,7 +88,13 @@ npx wrangler secret put ALTER_SIGNIN_KEY
 npx wrangler secret put ALLOWED_USERS
 ```
 
-Connect clients to `https://alter-github-mcp.<your-subdomain>.workers.dev/mcp`.
+Register the Worker's sign-in return URL on the Alter app: in the Alter dashboard, open the app's sign-in settings and add this exact address to its return URLs (use your own domain instead if the Worker is served from one). Until it is registered, Alter refuses to start a sign-in and the page says so.
+
+```
+https://alter-github-mcp.<your-subdomain>.workers.dev/authorize/return
+```
+
+Then connect clients to `https://alter-github-mcp.<your-subdomain>.workers.dev/mcp`. A sign-in finishes only in the browser that started it, so a sign-in link sent to someone else gives the sender nothing ([how sign-in works](https://github.com/AlterAIDev/multi-user-mcp-servers/blob/main/docs/hosted-sign-in.md)).
 
 ## Configuration
 
