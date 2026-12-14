@@ -146,6 +146,26 @@ test("a held Stripe refund lists its payment intent, amount and reason", () => {
   assert.deepEqual(sections, [{ label: "Stripe (/v1/refunds)", text: "payment_intent: pi_3ABC\namount: 2500\nreason: requested_by_customer" }]);
 });
 
+test("a held Apollo write lists its fields, and a query-only Apollo request lists its query", () => {
+  const write = contentSections({
+    provider_id: "apollo",
+    path_summary: "/api/v1/accounts/63f53afe4ceeca00016bdd2f",
+    body_as_sent: { typed_custom_fields: { "60c39ed82bd02f01154c470a": "insurer MDR" }, name: "Coalition" },
+  });
+  assert.deepEqual(write, [
+    { label: "Apollo (/api/v1/accounts/63f53afe4ceeca00016bdd2f)", text: 'typed_custom_fields: {"60c39ed82bd02f01154c470a":"insurer MDR"}\nname: Coalition' },
+  ]);
+  const enrich = contentSections({
+    provider_id: "apollo",
+    path_summary: "/api/v1/people/match",
+    request_as_sent: { "query.id": '"587cf802f65125cad923a266"', "query.reveal_personal_emails": '"true"' },
+  });
+  assert.deepEqual(enrich, [
+    { label: "Apollo (/api/v1/people/match)", text: 'id: "587cf802f65125cad923a266"\nreveal_personal_emails: "true"' },
+  ]);
+  assert.equal(titleOf(view({}, { context: { tool: "apollo.enrich_person", server: "@alter-ai/apollo-mcp" } })), "Enrich a person in Apollo (spends credits)");
+});
+
 test("a request with no content in the summary says to review it in the Wallet", () => {
   assert.match(contentSections({ method: "POST" })[0]?.text ?? "", /Alter Wallet/);
   assert.equal(contentSections({ body_as_sent: { foo: 1 } })[0]?.label, "Request body");
