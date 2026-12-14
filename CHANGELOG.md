@@ -9,6 +9,7 @@ All notable changes to the Alter multi-user MCP servers are documented here.
 - `@alter-ai/stripe-mcp`: `create_refund` runs as Alter's managed Stripe operation (`stripe.postrefunds`), so a refund a policy holds for approval shows the approver its payment and amount; a raw form body cannot be held. The shared Alter caller takes an optional managed `operation` for this.
 - `@alter-ai/stripe-mcp`: `list_payment_intents` shows which payments were refunded, fully or in part (a refunded payment keeps the status `succeeded`).
 - Hosted servers log why an Alter sign-in failed; the page still shows only a generic message.
+- Hosted servers bind each sign-in to the browser that started it. The Worker starts Alter's sign-in in redirect mode, Alter returns the browser to `/authorize/return` with a one-time code, and the Worker redeems it only for the browser holding the per-sign-in cookie set with the sign-in page; the poll no longer asks Alter for the result. Before this, a person who completed a sign-in link someone sent them gave the sender access as them. Operators must register `https://<worker address>/authorize/return` as a sign-in return URL on the Alter app. Every server now requires `@alter-ai/alter-sdk` 0.35.2 or newer, the first release with redirect sign-in.
 
 ## 0.1.0 (2026-12-01)
 
