@@ -2,6 +2,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
 import {
+  APPROVAL_INSTRUCTIONS,
+  checkApprovalDescription,
   type AlterCaller,
   type ProxyArgs,
   type ProxyOutcome,
@@ -69,7 +71,7 @@ export interface ServerOptions {
 
 export function createGitHubServer(caller: AlterCaller, options: ServerOptions = {}): McpServer {
   const log = options.log ?? ((message, error) => console.error(`[${SERVER_NAME}] ${message}`, error));
-  const server = new McpServer({ name: SERVER_NAME, version: VERSION });
+  const server = new McpServer({ name: SERVER_NAME, version: VERSION }, { instructions: APPROVAL_INSTRUCTIONS });
   const call = (args: Omit<ProxyArgs, "headers">) => caller.proxy({ ...args, headers: GITHUB_HEADERS });
 
   const run = async (tool: string, action: () => Promise<ToolResult>): Promise<ToolResult> => {
@@ -407,7 +409,7 @@ export function createGitHubServer(caller: AlterCaller, options: ServerOptions =
     "check_approval",
     {
       title: "Check an approval",
-      description: "Checks what happened to a held GitHub request: waiting, done, denied, expired or failed.",
+      description: checkApprovalDescription("GitHub"),
       inputSchema: { approval_id: z.string().min(1).max(200).describe("The approval id returned when a call was held.") },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },

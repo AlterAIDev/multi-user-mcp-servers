@@ -2,6 +2,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
 import {
+  APPROVAL_INSTRUCTIONS,
+  checkApprovalDescription,
   type AlterCaller,
   type ProxyOutcome,
   describeApproval,
@@ -128,7 +130,7 @@ export interface ServerOptions {
 export function createGmailServer(caller: AlterCaller, options: ServerOptions = {}): McpServer {
   const log = options.log ?? ((message, error) => console.error(`[${SERVER_NAME}] ${message}`, error));
   const mediaOptions: MediaOptions = options.media ?? { allowFiles: false };
-  const server = new McpServer({ name: SERVER_NAME, version: VERSION });
+  const server = new McpServer({ name: SERVER_NAME, version: VERSION }, { instructions: APPROVAL_INSTRUCTIONS });
 
   const run = async (tool: string, action: () => Promise<ToolResult>): Promise<ToolResult> => {
     try {
@@ -417,7 +419,7 @@ export function createGmailServer(caller: AlterCaller, options: ServerOptions = 
     {
       title: "Check an approval",
       description:
-        "Check what happened to a request held for approval: still waiting, approved and done, denied, expired, or failed when it ran.",
+        checkApprovalDescription("Gmail"),
       inputSchema: { approval_id: z.string().min(1).max(100) },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
