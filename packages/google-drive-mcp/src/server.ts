@@ -2,6 +2,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
 import {
+  APPROVAL_INSTRUCTIONS,
+  checkApprovalDescription,
   type AlterCaller,
   type ProxyOutcome,
   describeApproval,
@@ -73,7 +75,7 @@ export interface ServerOptions {
 
 export function createGoogleDriveServer(caller: AlterCaller, options: ServerOptions = {}): McpServer {
   const log = options.log ?? ((message, error) => console.error(`[${SERVER_NAME}] ${message}`, error));
-  const server = new McpServer({ name: SERVER_NAME, version: VERSION });
+  const server = new McpServer({ name: SERVER_NAME, version: VERSION }, { instructions: APPROVAL_INSTRUCTIONS });
 
   const run = async (tool: string, action: () => Promise<ToolResult>): Promise<ToolResult> => {
     try {
@@ -356,7 +358,7 @@ export function createGoogleDriveServer(caller: AlterCaller, options: ServerOpti
     "check_approval",
     {
       title: "Check an approval",
-      description: "Checks what happened to a held Google Drive request: waiting, done, denied, expired or failed.",
+      description: checkApprovalDescription("Google Drive"),
       inputSchema: { approval_id: z.string().min(1).max(200).describe("The approval id returned when a call was held.") },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },

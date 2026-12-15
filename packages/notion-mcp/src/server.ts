@@ -2,6 +2,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
 import {
+  APPROVAL_INSTRUCTIONS,
+  checkApprovalDescription,
   type AlterCaller,
   type ProxyArgs,
   type ProxyOutcome,
@@ -90,7 +92,7 @@ export interface ServerOptions {
 
 export function createNotionServer(caller: AlterCaller, options: ServerOptions = {}): McpServer {
   const log = options.log ?? ((message, error) => console.error(`[${SERVER_NAME}] ${message}`, error));
-  const server = new McpServer({ name: SERVER_NAME, version: VERSION });
+  const server = new McpServer({ name: SERVER_NAME, version: VERSION }, { instructions: APPROVAL_INSTRUCTIONS });
   const call = (args: Omit<ProxyArgs, "headers">) =>
     caller.proxy({ ...args, headers: { "Notion-Version": NOTION_VERSION } });
 
@@ -542,7 +544,7 @@ export function createNotionServer(caller: AlterCaller, options: ServerOptions =
     {
       title: "Check an approval",
       description:
-        "Check what happened to a request held for approval: still waiting, approved and done, denied, expired, or failed when it ran.",
+        checkApprovalDescription("Notion"),
       inputSchema: { approval_id: z.string().min(1).max(100) },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
