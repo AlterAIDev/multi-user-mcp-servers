@@ -200,23 +200,45 @@ export function describeError(error: unknown, providerName: string): string {
   return "Unexpected error. See the server's log for details.";
 }
 
+/**
+ * Server-level MCP instructions sent during initialize so clients know not to
+ * poll `check_approval` in a loop when Alter holds a request for human review.
+ */
+export const APPROVAL_INSTRUCTIONS =
+  "When a tool returns 'Held for approval', stop and show the approval link to the user. " +
+  "Alter runs the exact held request automatically server-side once approved — do not poll check_approval in a loop. " +
+  "Only call check_approval in a later turn when the user confirms they acted or asks for the status. " +
+  "Autonomous or background agents should subscribe to Alter approval webhooks (approval.decided, approval.executed, approval.failed, approval.expired) instead of polling.";
+
+/** Tool description for `check_approval`, including explicit anti-polling guidance. */
+export function checkApprovalDescription(provider?: string): string {
+  const subject = provider ? `a held ${provider} request` : "a request held for approval";
+  return (
+    `Check once what happened to ${subject}: waiting, approved and done, denied, expired, or failed. ` +
+    "Do not poll this tool in a loop — Alter executes the request automatically once approved. " +
+    "Return the approval link to the user and only call check_approval in a later turn when asked, " +
+    "or use Alter approval webhooks for autonomous agents."
+  );
+}
+
 /** Tool text for a request a policy held: nothing has happened yet. */
 export function describePending(outcome: Extract<ProxyOutcome, { kind: "pending" }>, action: string): string {
   return [
     `Held for approval: ${action}. Nothing has happened yet.`,
     `Approve or deny it in the Alter Wallet: ${outcome.approvalUrls.join(" , ")}`,
     `Approval id: ${outcome.approvalId} (expires ${outcome.expiresAt}).`,
-    "Once approved, Alter runs exactly the request the approver saw. Use check_approval with the approval id to see the outcome.",
+    "Once approved, Alter executes the exact held request automatically server-side — you do not need to keep waiting for it to run.",
+    "Do not poll check_approval in a loop. Return this approval link to the user and stop; only call check_approval in a later turn if the user asks or confirms they acted (autonomous agents should subscribe to Alter approval webhooks instead).",
   ].join("\n");
 }
 
 export function describeApproval(outcome: ApprovalOutcome): string {
   switch (outcome.status) {
     case "pending":
-      return "Still waiting for a decision.";
+      return "Still waiting for a decision. Stop and wait for the user (or an Alter approval webhook) — do not poll check_approval in a loop; Alter runs the request automatically once approved.";
     case "approved":
     case "executing":
-      return "Approved; Alter is running the request.";
+      return "Approved; Alter is running the request server-side. Wait before checking again — do not poll check_approval in a tight loop.";
     case "executed":
       return `Approved and done${outcome.executedAt ? ` at ${outcome.executedAt}` : ""}.`;
     case "denied":

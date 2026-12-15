@@ -15,7 +15,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
-import type { AlterCaller } from "../src/alter.js";
+import { type AlterCaller, describeApproval, describePending } from "../src/alter.js";
 import * as serverModule from "../src/server.js";
 
 type Factory = (caller: AlterCaller, options: { log: () => void }) => McpServer;
@@ -56,7 +56,7 @@ const manifest = JSON.parse(readFileSync(new URL("../../server.json", import.met
 const packageReadme = readFileSync(new URL("../../README.md", import.meta.url), "utf8");
 const readme = readFileSync(new URL("../../../../README.md", import.meta.url), "utf8");
 
-async function listTools() {
+async function inspectServer() {
   const factories = Object.entries(serverModule).filter(([name, value]) => /^create\w+Server$/.test(name) && typeof value === "function");
   assert.equal(factories.length, 1, "src/server.ts must export exactly one create<Name>Server function");
   const caller: AlterCaller = {
@@ -73,10 +73,17 @@ async function listTools() {
   const client = new Client({ name: "tool-rules", version: "0.0.0" });
   await client.connect(clientSide);
   try {
-    return (await client.listTools()).tools;
+    return {
+      tools: (await client.listTools()).tools,
+      instructions: client.getInstructions(),
+    };
   } finally {
     await client.close();
   }
+}
+
+async function listTools() {
+  return (await inspectServer()).tools;
 }
 
 test("every tool has a snake_case name, a title, a description and an object input schema", async () => {
@@ -101,12 +108,48 @@ test("every tool sets all four hints to true or false, and a read-only tool is n
   }
 });
 
-test("a server whose tools change anything offers a read-only check_approval", async () => {
-  const tools = await listTools();
+test("a server whose tools change anything offers a read-only check_approval with anti-polling guidance", async () => {
+  const { tools, instructions } = await inspectServer();
   if (tools.every((tool) => tool.annotations?.readOnlyHint)) return;
   const check = tools.find((tool) => tool.name === "check_approval");
   assert.ok(check, "add check_approval: a policy can hold any change for a person's approval");
   assert.equal(check.annotations?.readOnlyHint, true, "check_approval: readOnlyHint");
+  assert.match(check.description ?? "", /do not poll/i, "check_approval description must warn clients not to poll in a loop");
+  assert.match(check.description ?? "", /webhook/i, "check_approval description must mention Alter approval webhooks");
+  assert.match(instructions ?? "", /do not poll/i, "server instructions must warn clients not to poll check_approval");
+  assert.match(instructions ?? "", /webhook/i, "server instructions must mention Alter approval webhooks");
+
+  const pendingText = describePending(
+    {
+      kind: "pending",
+      approvalId: "ap_test_1",
+      approvalUrls: ["https://wallet.example.com/approvals/ap_test_1"],
+      expiresAt: "2026-12-15T00:00:00.000Z",
+    },
+    "send a test message",
+  );
+  assert.match(pendingText, /do not poll check_approval/i);
+  assert.match(pendingText, /automatically server-side/i);
+  assert.match(pendingText, /webhook/i);
+
+  const waitingText = describeApproval({
+    status: "pending",
+    decidedAt: null,
+    executedAt: null,
+    decisionReason: null,
+    executionError: null,
+  });
+  assert.match(waitingText, /Still waiting for a decision\./);
+  assert.match(waitingText, /do not poll check_approval/i);
+
+  const executingText = describeApproval({
+    status: "executing",
+    decidedAt: "2026-12-14T23:59:00.000Z",
+    executedAt: null,
+    decisionReason: null,
+    executionError: null,
+  });
+  assert.match(executingText, /do not poll check_approval/i);
 });
 
 test("package.json names, describes, licenses and sets mcpName on the package", () => {

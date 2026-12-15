@@ -2,6 +2,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
 import {
+  APPROVAL_INSTRUCTIONS,
+  checkApprovalDescription,
   type AlterCaller,
   type ProxyOutcome,
   describeApproval,
@@ -61,7 +63,7 @@ export interface ServerOptions {
 
 export function createLinearServer(caller: AlterCaller, options: ServerOptions = {}): McpServer {
   const log = options.log ?? ((message, error) => console.error(`[${SERVER_NAME}] ${message}`, error));
-  const server = new McpServer({ name: SERVER_NAME, version: VERSION });
+  const server = new McpServer({ name: SERVER_NAME, version: VERSION }, { instructions: APPROVAL_INSTRUCTIONS });
 
   // Linear's GraphQL policy engine inspects query, variables and operationName only.
   const gql = async <T>(
@@ -316,7 +318,7 @@ export function createLinearServer(caller: AlterCaller, options: ServerOptions =
     "check_approval",
     {
       title: "Check an approval",
-      description: "Checks what happened to a held Linear request: waiting, done, denied, expired or failed.",
+      description: checkApprovalDescription("Linear"),
       inputSchema: { approval_id: z.string().min(1).max(200).describe("The approval id returned when a call was held.") },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },

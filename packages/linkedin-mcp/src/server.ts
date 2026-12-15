@@ -2,6 +2,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
 import {
+  APPROVAL_INSTRUCTIONS,
+  checkApprovalDescription,
   type AlterCaller,
   type ProxyOutcome,
   describeApproval,
@@ -84,7 +86,7 @@ export interface ServerOptions {
 export function createLinkedInServer(caller: AlterCaller, options: ServerOptions = {}): McpServer {
   const apiVersion = options.apiVersion ?? DEFAULT_API_VERSION;
   const log = options.log ?? ((message, error) => console.error(`[${SERVER_NAME}] ${message}`, error));
-  const server = new McpServer({ name: SERVER_NAME, version: VERSION });
+  const server = new McpServer({ name: SERVER_NAME, version: VERSION }, { instructions: APPROVAL_INSTRUCTIONS });
   const restHeaders = { "LinkedIn-Version": apiVersion, "X-Restli-Protocol-Version": "2.0.0" };
   const mediaOptions: MediaOptions = options.media ?? { allowFiles: false };
   const fetchImpl = options.fetch ?? fetch;
@@ -431,7 +433,7 @@ export function createLinkedInServer(caller: AlterCaller, options: ServerOptions
     {
       title: "Check an approval",
       description:
-        "Check what happened to a request held for approval: still waiting, approved and done, denied, expired, or failed when it ran.",
+        checkApprovalDescription("LinkedIn"),
       inputSchema: { approval_id: z.string().min(1).max(100) },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },

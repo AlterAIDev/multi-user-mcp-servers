@@ -90,6 +90,8 @@ echo '{"when": {"family": ["delete"]}, "effect": "deny"}' | \
 
 Reads run automatically with no prompt fatigue. Approve held actions in the Alter Wallet or in Slack with [`slack-approvals`](packages/slack-approvals). Every call — allowed, held, approved, or denied — is recorded in Alter's per-person audit log.
 
+> **Avoid polling `check_approval` in autonomous agents:** Once approved, Alter runs the exact held request automatically server-side — the agent does not need to stay waiting. Interactive MCP clients should return the approval link to the user and only call `check_approval` when asked in a later turn. For autonomous or background orchestrators, subscribe to Alter's signed lifecycle webhooks (`approval.decided`, `approval.executed`, `approval.failed`, `approval.expired`) via `alter webhooks create` (the same webhook mechanism [`slack-approvals`](packages/slack-approvals) uses) and resume on delivery instead of polling.
+
 ## Quick start (<10 minutes)
 
 **Fastest — let your AI client run the setup.** Add the [Alter onboarding MCP server](https://docs.alterauth.com/mcp) and ask *"Set up the Gmail MCP server from github.com/AlterAIDev/multi-user-mcp-servers, with sends held for my approval"*:
