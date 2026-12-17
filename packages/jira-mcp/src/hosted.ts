@@ -193,6 +193,8 @@ export function alterAccess(env: Pick<HostedEnv, "ALTER_AGENT_API_KEY" | "ALTER_
   let app: App | undefined;
   return {
     async find(userToken) {
+      // Without a token the listing would be every person's delegations: never ask for it.
+      if (!userToken) throw new Error("No identity-provider token to look up the connection with.");
       // endUserToken scopes the agent's delegated connections to this person; Alter verifies the token.
       const page = await agent.listGrants({ providerId: provider, status: "active", endUserToken: userToken });
       const mine = page.grants
@@ -229,6 +231,7 @@ export function alterKeyAccess(env: Pick<HostedEnv, "ALTER_AGENT_API_KEY">, slug
   const agent = new Agent({ apiKey: env.ALTER_AGENT_API_KEY });
   return {
     async find(userToken) {
+      if (!userToken) throw new Error("No identity-provider token to look up the connection with.");
       const page = await agent.listGrants({ providerId: slug, status: "active", endUserToken: userToken });
       return newestDelegatedKey(page.grants, slug);
     },
@@ -265,14 +268,19 @@ export function isAllowed(user: SignedInUser, allowed: Set<string>): boolean {
 
 const SIGNIN_FAILED = "The sign-in failed or expired. Start again from your MCP client.";
 
+/**
+ * Every stage keeps `bindingHash`, the SHA-256 of the starting browser's cookie
+ * value: the return address and every poll check it, so knowing `state` alone
+ * (from a URL, history or a log) reaches nothing.
+ */
 type Pending =
-  /** Waiting for the popup to come back; `bindingHash` is the SHA-256 of the starting browser's cookie value. */
+  /** Waiting for the popup to come back. */
   | { stage: "signin"; sessionToken: string; bindingHash: string }
   /** The return address redeemed the code for the starting browser. */
-  | { stage: "signedin"; userToken: string; user: SignedInUser }
+  | { stage: "signedin"; userToken: string; user: SignedInUser; bindingHash: string }
   /** The return address was told the sign-in failed, by the starting browser. */
-  | { stage: "failed"; message: string }
-  | { stage: "connect"; userToken: string; user: SignedInUser; connectUrl: string };
+  | { stage: "failed"; message: string; bindingHash: string }
+  | { stage: "connect"; userToken: string; user: SignedInUser; connectUrl: string; bindingHash: string };
 
 const encoder = new TextEncoder();
 
@@ -318,11 +326,15 @@ export async function deletePending(kv: KvLike, state: string): Promise<void> {
 
 // ── The binding cookie: which browser started this sign-in ──────────────────
 // The OAuth library binds its upstream `state` to the browser with a cookie of
-// its own, but checks it only inside finishUpstream(), which also consumes the
-// state. The return address has to check the browser first and keep the state
-// for the last poll, so the Worker sets its own cookie beside the library's: a
+// its own, but that cookie's value is derived from `state`, so anyone who learns
+// `state` can forge it. The Worker sets its own cookie beside the library's: a
 // random value only this browser receives, whose hash is kept in the pending
-// record. One cookie per sign-in, so two tabs do not replace each other's.
+// record. The return address and every poll require it, until the flow ends.
+// One cookie per sign-in, so two tabs do not replace each other's.
+
+// The pending record is saved at most three times (sign-in, signed in, connect),
+// each with a fresh TTL, so the cookie outlives every one of them.
+const BINDING_COOKIE_MAX_AGE = 3 * PENDING_TTL_SECONDS;
 
 async function bindingCookieName(state: string): Promise<string> {
   return `${BINDING_COOKIE}-${hex(await sha256(`cookie:${state}`)).slice(0, 16)}`;
@@ -348,7 +360,13 @@ function sameText(a: string, b: string): boolean {
 /** Whether this request comes from the browser that started the sign-in `state` names. */
 async function startedInThisBrowser(request: Request, state: string, expectedHash: string): Promise<boolean> {
   const value = readCookie(request, await bindingCookieName(state));
-  return Boolean(value) && sameText(await bindingHash(value as string), expectedHash);
+  return Boolean(value) && typeof expectedHash === "string" && sameText(await bindingHash(value as string), expectedHash);
+}
+
+/** Adds the header that removes this sign-in's binding cookie, once the flow has ended. */
+async function clearBinding(headers: Headers, state: string): Promise<Headers> {
+  headers.append("Set-Cookie", `${await bindingCookieName(state)}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0`);
+  return headers;
 }
 
 // ── Pages ───────────────────────────────────────────────────────────────────
@@ -484,7 +502,7 @@ export async function handleAuthorize(request: Request, env: HostedEnv, ui: Host
         });
         upstream.headers.append(
           "Set-Cookie",
-          `${await bindingCookieName(upstream.state)}=${binding}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${PENDING_TTL_SECONDS}`,
+          `${await bindingCookieName(upstream.state)}=${binding}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${BINDING_COOKIE_MAX_AGE}`,
         );
         const nonce = hex(crypto.getRandomValues(new Uint8Array(16)));
         return html(signInPage(ui, upstream.state, session.authUrl, nonce), 200, upstream.headers, nonce);
@@ -533,12 +551,13 @@ async function signInReturn(request: Request, url: URL, env: HostedEnv, deps: Ho
     );
   }
 
-  // From here on the request is the starting browser's. Its cookie has done its work.
-  const headers = new Headers({ "Set-Cookie": `${await bindingCookieName(state)}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0` });
+  // From here on the request is the starting browser's. Its cookie stays: every poll must carry it too.
+  const { bindingHash } = pending;
+  const headers = new Headers();
   const nonce = hex(crypto.getRandomValues(new Uint8Array(16)));
   const failed = async (message: string): Promise<Response> => {
     // A second request racing a successful one must not undo it.
-    if ((await loadPending(env.OAUTH_KV, state))?.stage === "signin") await savePending(env.OAUTH_KV, state, { stage: "failed", message });
+    if ((await loadPending(env.OAUTH_KV, state))?.stage === "signin") await savePending(env.OAUTH_KV, state, { stage: "failed", message, bindingHash });
     return html(returnPage("Sign-in failed", "Close this window and start again from your MCP client.", nonce), 400, headers, nonce);
   };
 
@@ -553,28 +572,34 @@ async function signInReturn(request: Request, url: URL, env: HostedEnv, deps: Ho
     await signIn.close();
   }
   if (result.status === "failed") return failed(result.message);
-  await savePending(env.OAUTH_KV, state, { stage: "signedin", userToken: result.userToken, user: result.user });
+  await savePending(env.OAUTH_KV, state, { stage: "signedin", userToken: result.userToken, user: result.user, bindingHash });
   return html(returnPage("Signed in", "You can close this window and go back to the page where you started.", nonce), 200, headers, nonce);
 }
 
 async function poll(request: Request, state: string, env: HostedEnv, deps: HostedDeps): Promise<Response> {
   const pending = state ? await loadPending(env.OAUTH_KV, state) : null;
   if (!pending) return json({ error: "This sign-in expired. Start again from your MCP client." }, 410);
+  // Only the browser that started the sign-in may follow it: not someone who has
+  // only learned `state`. Refused without touching the pending record.
+  if (!(await startedInThisBrowser(request, state, pending.bindingHash))) {
+    return json({ error: "This sign-in was not started in this browser. Start again from your MCP client." }, 403);
+  }
+  const { bindingHash } = pending;
   const oauth = env.OAUTH_PROVIDER;
 
-  /** Ends the flow: consumes the state (refused unless this browser holds its binding cookie). */
+  /** Ends the flow: the library consumes the state, then the pending record goes. */
   const finish = async (user: SignedInUser, grantId: string): Promise<Response> => {
-    await deletePending(env.OAUTH_KV, state);
     const resumed = await oauth.finishUpstream(request);
+    await deletePending(env.OAUTH_KV, state);
     const original: AuthRequest = resumed.request;
     const props: HostedProps = { userId: user.sub, ...(user.email ? { email: user.email } : {}), grantId };
     const { redirectTo } = await oauth.completeAuthorization({ request: original, userId: user.sub, metadata: {}, scope: original.scope, props });
-    return json({ redirectTo }, 200, resumed.headers);
+    return json({ redirectTo }, 200, await clearBinding(resumed.headers, state));
   };
   const refuse = async (status: number, message: string): Promise<Response> => {
-    await deletePending(env.OAUTH_KV, state);
     const resumed = await oauth.finishUpstream(request);
-    return json({ error: message }, status, resumed.headers);
+    await deletePending(env.OAUTH_KV, state);
+    return json({ error: message }, status, await clearBinding(resumed.headers, state));
   };
 
   const deadline = Date.now() + (deps.pollWindowMs ?? POLL_WINDOW_MS);
@@ -592,14 +617,14 @@ async function poll(request: Request, state: string, env: HostedEnv, deps: Hoste
     }
     if (current.stage === "failed") {
       await deletePending(env.OAUTH_KV, state);
-      return json({ error: current.message }, 400);
+      return json({ error: current.message }, 400, await clearBinding(new Headers(), state));
     }
     if (current.stage === "signedin") {
       if (!isAllowed(current.user, parseAllowedUsers(env.ALLOWED_USERS))) return refuse(403, "This account may not use this server.");
       const found = await access.find(current.userToken);
       if (found) return finish(current.user, found.grantId);
       const connectUrl = await access.connect(current.userToken);
-      await savePending(env.OAUTH_KV, state, { stage: "connect", userToken: current.userToken, user: current.user, connectUrl });
+      await savePending(env.OAUTH_KV, state, { stage: "connect", userToken: current.userToken, user: current.user, connectUrl, bindingHash });
       return json({ status: "connect", connectUrl }, 202);
     }
     const connecting = current;
@@ -676,7 +701,8 @@ export function providerOptions<E extends WorkerEnv>(origin: string, config: Hos
     apiRoute: MCP_PATH,
     apiHandler: {
       fetch: (request: Request, env: E, ctx: { props?: Partial<HostedProps> }) => {
-        const grantId = ctx.props?.grantId;
+        // A blank id would fall back to "any connection of this provider": never serve one.
+        const grantId = typeof ctx.props?.grantId === "string" ? ctx.props.grantId.trim() : "";
         if (!grantId) return reauthenticate(request);
         return serveMcp(request, config.makeServer(env, grantId));
       },

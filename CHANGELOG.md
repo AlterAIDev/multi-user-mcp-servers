@@ -4,6 +4,10 @@ All notable changes to the Alter multi-user MCP servers are documented here.
 
 ## Unreleased
 
+- Hosted servers keep each sign-in bound to its browser until the flow ends: every poll of `/authorize/wait` now requires the per-sign-in cookie, not only the return address. Before this, anyone who learned a sign-in's `state` (from a URL, browser history or a log) could read that person's Connect link, connect an account of their own into that person's identity, or cancel the sign-in. A sign-in in progress while a server is upgraded has to be started again.
+- `check_approval` reports only approvals held through the caller's own connection. Every request is tagged with a hash of the connection it acts through (Alter's `thread_id`), and an approval whose tag differs, or an id that is not a UUID, answers "not found". Before this, one person could read another's approval status and decision note by its id, because one agent key serves everyone on a hosted server. Approvals held before the upgrade answer "not found"; they can still be checked in the Alter Wallet.
+- Hosted servers refuse a token whose pinned connection id is blank instead of falling back to any connection of the provider, and never list connections without the person's identity-provider token.
+- `@alter-ai/linear-mcp`: the README's "Block Linear issue deletes and archives" rule used `operations`, which Alter rejects; it is `operation`.
 - Hosted servers can use each person's own API key instead of OAuth: set `ALTER_KEY_PROVIDER` to a managed-secret provider's slug, and sign-in asks each person for their key on Alter's page.
 - `@alter-ai/stripe-mcp`: `create_refund` always sends an amount. A full refund first reads what is left on the payment, so amount-based policies can judge it and approvers see the figure.
 - `@alter-ai/stripe-mcp`: `create_refund` runs as Alter's managed Stripe operation (`stripe.postrefunds`), so a refund a policy holds for approval shows the approver its payment and amount; a raw form body cannot be held. The shared Alter caller takes an optional managed `operation` for this.

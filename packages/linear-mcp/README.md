@@ -60,7 +60,7 @@ alter connect create --provider linear --user-token "$USER_JWT" --agent linear-a
 echo '{"effect": "require_approval", "when": {"match": {"families": ["send"]}}, "approval": {"channels": ["email"], "expires_in_seconds": 86400}}' | \
   alter policy rules create --app <app-id> --agent <agent-id> --type require_approval --body - --name "Approve Linear issue writes and comments"
 
-echo '{"when": {"operations": ["mutation.issueDelete", "mutation.issueArchive"]}, "effect": "deny"}' | \
+echo '{"when": {"operation": ["mutation.issueDelete", "mutation.issueArchive"]}, "effect": "deny"}' | \
   alter policy rules create --app <app-id> --agent <agent-id> --body - --name "Block Linear issue deletes and archives"
 ```
 
