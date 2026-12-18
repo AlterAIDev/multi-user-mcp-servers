@@ -16,7 +16,10 @@ MCP client ──opens in your browser──▶ MCP server: consent page
                                       started the sign-in (a cookie set when you chose Allow)
                                               │
                                       MCP server: checks ALLOWED_USERS, finds YOUR own
-                                      connection through Alter (or offers to connect one)
+                                      connection through Alter
+                                              │ none yet: Alter Connect, same tab, and back
+                                              │ to the server, which accepts the connection
+                                              │ only in the browser that signed in
                                               │
 MCP client ◀──one-time code─────────── your browser returns to the client
 MCP client ──code──▶ MCP server ──▶ an access token for this server, bound to that connection
@@ -41,5 +44,8 @@ The AI model never takes part in sign-in. It sees only the tools and what they r
 - **Approvals stay with their owner.** One agent key serves everyone, so each request is tagged with a hash of the connection it acts through, and `check_approval` answers only for approvals held through the caller's own connection.
 - **API keys instead of OAuth.** When the server sets `ALTER_KEY_PROVIDER`, the connect step asks each person for their own API key on Alter's page instead of sending them to the provider. The key goes to Alter only. See the [Stripe server](../packages/stripe-mcp#each-persons-own-stripe-api-key-instead-of-oauth) for an example.
 - **Bound to your browser.** After the login, Alter sends your browser back to the server's own return address (`/authorize/return`) with a one-time code. The server redeems the code only when that browser holds the cookie it set when you chose **Allow and sign in**, so a sign-in link someone forwards cannot be finished for them: the other person's browser has no cookie, and the sender's browser never receives the code. The same cookie is required by every step after that (being offered Connect, waiting for the new connection, finishing), so knowing a sign-in's `state` alone reaches nothing. The operator registers the return address on the Alter app once (see each package's "Host on Cloudflare"). Still start sign-ins only from your MCP client, and never finish a sign-in or connect link someone sends you.
+
+- **Connect is bound too.** The first time, the same tab goes to Alter Connect, which brings the browser back to the server's `/authorize/connected` with the new connection. The server accepts it only in the browser holding the cookie, records it, and later sign-ins use only connections recorded so. A Connect return in any other browser ends the sign-in, and the agent gives up the connection it names.
+- **Google servers.** Gmail, Google Calendar and Google Drive use only the Google account you signed in with, and each narrows its access to its own scopes, so one Google account serves all three without any of them holding the others' access.
 
 No identity provider yet? See [docs/idp-quickstart.md](idp-quickstart.md). Deploying the servers? Follow [the hosted deployment checklist](deploy-hosted.md). Back to [README.md](../README.md).
