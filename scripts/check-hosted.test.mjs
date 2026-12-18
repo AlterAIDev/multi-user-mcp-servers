@@ -37,10 +37,11 @@ function standIn(start) {
   return seen;
 }
 
-test("passes when the server starts a sign-in, carrying the consent cookie and handle like a browser", async () => {
-  const seen = standIn(() => new Response("<h1>Sign in to Example MCP</h1>", { headers: { "content-type": "text/html" } }));
+test("passes when the server sends the browser to the sign-in, carrying the consent cookie and handle like a browser", async () => {
+  const seen = standIn(() => new Response(null, { status: 302, headers: { location: "https://accounts.example.com/sign-in?s=1" } }));
   const result = await check(ORIGIN);
   assert.equal(result.ok, true);
+  assert.match(result.detail, /accounts\.example\.com/);
   assert.equal(seen.cookie, "consent=abc");
   assert.equal(seen.form.get("handle"), "h&1");
   assert.equal(seen.form.get("decision"), "approve");
@@ -59,6 +60,11 @@ test("fails and names the return URL to register when Alter refused it", async (
   assert.equal(result.ok, false);
   assert.match(result.detail, /https:\/\/mcp\.example\.com\/authorize\/return/);
   assert.match(result.detail, /Manage provider → Sign-in protection/);
+});
+
+test("a redirect back to the server itself is not a sign-in", async () => {
+  standIn(() => new Response(null, { status: 302, headers: { location: `${ORIGIN}/authorize` } }));
+  assert.equal((await check(ORIGIN)).ok, false);
 });
 
 test("fails on any other answer, with the status", async () => {

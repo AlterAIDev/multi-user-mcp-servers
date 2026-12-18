@@ -7,15 +7,16 @@
 // Alter: the identity provider configured on the Alter app (Clerk, Auth0,
 // Okta, ...) runs the login, so the Worker holds no identity-provider secret.
 //
-//   client ──/authorize──▶ consent page ──Allow──▶ Alter sign-in (popup)
-//                          the popup comes back to /authorize/return with a
-//                          one-time code, which the Worker redeems only for
+//   client ──/authorize──▶ consent page ──Allow──▶ Alter sign-in (same tab)
+//                          the browser comes back to /authorize/return with
+//                          a one-time code, which the Worker redeems only for
 //                          the browser that started the sign-in
-//          ◀──code──────── the page polls until that has happened; the
-//                          Worker checks ALLOWED_USERS, asks Alter for THIS
-//                          person's own connection delegated to the agent
-//                          (offering to connect one if there is none), and
-//                          issues the client a token bound to that connection
+//          ◀──code──────── the Worker checks ALLOWED_USERS, asks Alter for
+//                          THIS person's own connection delegated to the
+//                          agent, and sends the browser back to the client
+//                          with a token bound to that connection. A person
+//                          with no connection yet is offered Connect first,
+//                          on a page that polls until the connection exists
 //
 // The sign-in is bound to the browser that started it. Alter sends the
 // one-time code to this Worker's own return address, in the browser that
@@ -64,7 +65,6 @@ const BINDING_COOKIE = "__Host-alter-signin";
 /** How long one poll waits before answering "still pending". */
 const POLL_WINDOW_MS = 20_000;
 const CONNECT_CHECK_INTERVAL_MS = 2_500;
-const SIGNIN_CHECK_INTERVAL_MS = 1_500;
 /** How long a person has to finish signing in and connecting. */
 const PENDING_TTL_SECONDS = 900;
 
@@ -274,12 +274,11 @@ const SIGNIN_FAILED = "The sign-in failed or expired. Start again from your MCP 
  * (from a URL, history or a log) reaches nothing.
  */
 type Pending =
-  /** Waiting for the popup to come back. */
+  /** Waiting for the browser to come back from the identity provider. */
   | { stage: "signin"; sessionToken: string; bindingHash: string }
-  /** The return address redeemed the code for the starting browser. */
+  /** The return address redeemed the code for the starting browser and is finishing. */
   | { stage: "signedin"; userToken: string; user: SignedInUser; bindingHash: string }
-  /** The return address was told the sign-in failed, by the starting browser. */
-  | { stage: "failed"; message: string; bindingHash: string }
+  /** Signed in with no connection yet: the Connect page polls until there is one. */
   | { stage: "connect"; userToken: string; user: SignedInUser; connectUrl: string; bindingHash: string };
 
 const encoder = new TextEncoder();
@@ -420,36 +419,48 @@ export function consentPage(ui: HostedUi, details: ConsentDescription, handle: s
   );
 }
 
-export function signInPage(ui: HostedUi, state: string, authUrl: string, nonce: string): string {
-  const script = `const state=${JSON.stringify(state)},authUrl=${JSON.stringify(authUrl)};
-const status=document.getElementById("status"),connect=document.getElementById("connect");let connectUrl="";
-const popup=(url)=>{if(!window.open(url,"alter","popup,width=520,height=720"))location.href=url;};
-document.getElementById("go").addEventListener("click",()=>popup(authUrl));
-document.getElementById("connect-go").addEventListener("click",()=>popup(connectUrl));
-async function wait(){for(;;){let r;try{r=await fetch(${JSON.stringify(WAIT_PATH)}+"?state="+encodeURIComponent(state),{credentials:"same-origin"});}catch{await new Promise(s=>setTimeout(s,2000));continue;}
+/** A value for an inline script, with `<` escaped so no value can end the script element. */
+const scriptValue = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c");
+
+/**
+ * Shown only to a person who has signed in and has no connection yet. Connect
+ * opens in a popup; this page polls until the new connection exists, then
+ * returns to the client.
+ */
+export function connectPage(ui: HostedUi, state: string, connectUrl: string, nonce: string): string {
+  const script = `const state=${scriptValue(state)},connectUrl=${scriptValue(connectUrl)};
+const status=document.getElementById("status");
+document.getElementById("go").addEventListener("click",()=>{if(!window.open(connectUrl,"alter","popup,width=520,height=720"))location.href=connectUrl;});
+async function wait(){for(;;){let r;try{r=await fetch(${scriptValue(WAIT_PATH)}+"?state="+encodeURIComponent(state),{credentials:"same-origin"});}catch{await new Promise(s=>setTimeout(s,2000));continue;}
 const d=await r.json().catch(()=>({}));
-if(r.status===202){if(d.status==="connect"&&d.connectUrl&&!connectUrl){connectUrl=d.connectUrl;connect.hidden=false;status.textContent="Signed in.";}continue;}
+if(r.status===202)continue;
 if(r.ok&&d.redirectTo){status.textContent="Done. Returning to your app…";location.replace(d.redirectTo);return;}
-status.textContent=d.error||"Sign-in failed. Start again from your MCP client.";connect.hidden=true;return;}}
+status.textContent=d.error||"Sign-in failed. Start again from your MCP client.";return;}}
 wait();`;
   const name = escapeHtml(ui.accountName);
   return page(
-    `Sign in to ${ui.title}`,
-    `<h1>Sign in to ${escapeHtml(ui.title)}</h1>
-<p>Sign in with your account in the window that opens. This page continues on its own when you are done.</p>
-<p><button class="primary" id="go">Sign in</button></p>
-<div id="connect" hidden><h2>Connect your ${name}</h2><p>One more step: connect your own ${name}. Alter stores the credential and this server never sees it; every request is checked against the policies set in Alter and recorded.</p>
-<p><button class="primary" id="connect-go">Connect ${name}</button></p></div>
+    `Connect your ${ui.accountName}`,
+    `<h1>Connect your ${name}</h1>
+<p>You are signed in. One more step: connect your own ${name} to ${escapeHtml(ui.title)}. Alter stores the credential and this server never sees it; every request is checked against the policies set in Alter and recorded.</p>
+<p><button class="primary" id="go">Connect ${name}</button></p>
 <p id="status" role="status"></p>
-<p class="note">Only sign in from this page. The sign-in finishes only in the browser that started it. Never complete a sign-in or connect link someone sent you.</p>`,
+<p class="note">This page continues on its own once you have connected. Never complete a connect link someone sent you.</p>`,
     nonce,
     script,
   );
 }
 
-/** What the popup shows once it is back from the identity provider; it closes itself where the browser allows. */
-export function returnPage(heading: string, message: string, nonce: string): string {
-  return page(heading, `<h1>${escapeHtml(heading)}</h1><p>${escapeHtml(message)}</p>`, nonce, "window.close();");
+function connectResponse(ui: HostedUi, state: string, connectUrl: string): Response {
+  const nonce = hex(crypto.getRandomValues(new Uint8Array(16)));
+  return html(connectPage(ui, state, connectUrl, nonce), 200, new Headers(), nonce);
+}
+
+/** A 302 that keeps the cookies in `headers`. No referrer: the return address carries a one-time code. */
+function redirect(location: string, headers: Headers): Response {
+  headers.set("Location", location);
+  headers.set("Cache-Control", "no-store");
+  headers.set("Referrer-Policy", "no-referrer");
+  return new Response(null, { status: 302, headers });
 }
 
 function errorPage(message: string, status = 400, headers = new Headers()): Response {
@@ -504,15 +515,15 @@ export async function handleAuthorize(request: Request, env: HostedEnv, ui: Host
           "Set-Cookie",
           `${await bindingCookieName(upstream.state)}=${binding}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${BINDING_COOKIE_MAX_AGE}`,
         );
-        const nonce = hex(crypto.getRandomValues(new Uint8Array(16)));
-        return html(signInPage(ui, upstream.state, session.authUrl, nonce), 200, upstream.headers, nonce);
+        // Straight to the identity provider, in this tab.
+        return redirect(session.authUrl, upstream.headers);
       } finally {
         await signIn.close();
       }
     }
 
     if (url.pathname === RETURN_PATH && request.method === "GET") {
-      return await signInReturn(request, url, env, deps);
+      return await signInReturn(request, url, env, ui, deps);
     }
 
     if (url.pathname === WAIT_PATH && request.method === "GET") {
@@ -532,33 +543,79 @@ export async function handleAuthorize(request: Request, env: HostedEnv, ui: Host
   }
 }
 
+/** How a signed-in person's sign-in ends, or continues to Connect. */
+type Outcome =
+  | { kind: "finished"; redirectTo: string; headers: Headers }
+  | { kind: "refused"; status: number; message: string; headers: Headers }
+  | { kind: "connect"; connectUrl: string };
+
+/** Ends the flow with a token: the library consumes the state, then the pending record goes. */
+async function finishFor(request: Request, state: string, env: HostedEnv, user: SignedInUser, grantId: string): Promise<Outcome> {
+  const oauth = env.OAUTH_PROVIDER;
+  const resumed = await oauth.finishUpstream(request);
+  await deletePending(env.OAUTH_KV, state);
+  const original: AuthRequest = resumed.request;
+  const props: HostedProps = { userId: user.sub, ...(user.email ? { email: user.email } : {}), grantId };
+  const { redirectTo } = await oauth.completeAuthorization({ request: original, userId: user.sub, metadata: {}, scope: original.scope, props });
+  return { kind: "finished", redirectTo, headers: await clearBinding(resumed.headers, state) };
+}
+
+/** Ends the flow without a token. */
+async function refuseFor(request: Request, state: string, env: HostedEnv, status: number, message: string): Promise<Outcome> {
+  const resumed = await env.OAUTH_PROVIDER.finishUpstream(request);
+  await deletePending(env.OAUTH_KV, state);
+  return { kind: "refused", status, message, headers: await clearBinding(resumed.headers, state) };
+}
+
+/** Whoever signed in: refused, finished with their own connection, or offered Connect to make one. */
+async function resolveSignedIn(
+  request: Request,
+  state: string,
+  env: HostedEnv,
+  access: Access,
+  signedIn: { userToken: string; user: SignedInUser; bindingHash: string },
+): Promise<Outcome> {
+  if (!isAllowed(signedIn.user, parseAllowedUsers(env.ALLOWED_USERS))) return refuseFor(request, state, env, 403, "This account may not use this server.");
+  const found = await access.find(signedIn.userToken);
+  if (found) return finishFor(request, state, env, signedIn.user, found.grantId);
+  const connectUrl = await access.connect(signedIn.userToken);
+  const { userToken, user, bindingHash } = signedIn;
+  await savePending(env.OAUTH_KV, state, { stage: "connect", userToken, user, connectUrl, bindingHash });
+  return { kind: "connect", connectUrl };
+}
+
 /**
- * The popup, back from the identity provider with Alter's one-time `code` (or
- * an `error`) and the `state` this Worker chose. Nothing is redeemed, and the
- * pending sign-in is left untouched, unless this browser holds the binding
- * cookie set with the sign-in page: a person who was sent someone else's
- * sign-in link arrives here without it.
+ * The browser, back from the identity provider with Alter's one-time `code`
+ * (or an `error`) and the `state` this Worker chose. Nothing is redeemed, and
+ * the pending sign-in is left untouched, unless this browser holds the binding
+ * cookie set when the sign-in started: a person who was sent someone else's
+ * sign-in link arrives here without it. Someone with a connection goes
+ * straight back to the client; someone without one is shown Connect.
  */
-async function signInReturn(request: Request, url: URL, env: HostedEnv, deps: HostedDeps): Promise<Response> {
+async function signInReturn(request: Request, url: URL, env: HostedEnv, ui: HostedUi, deps: HostedDeps): Promise<Response> {
   const state = url.searchParams.get("state") ?? "";
   const pending = state ? await loadPending(env.OAUTH_KV, state) : null;
   if (!pending) return errorPage("This sign-in expired. Start again from your MCP client.", 410);
-  if (pending.stage !== "signin") return errorPage("This sign-in was already completed. Go back to the page where you started.", 409);
-  if (!(await startedInThisBrowser(request, state, pending.bindingHash))) {
+  const fromThisBrowser = await startedInThisBrowser(request, state, pending.bindingHash);
+  // Reloading the Connect page shows it again; nothing is redeemed twice.
+  if (pending.stage === "connect" && fromThisBrowser) return connectResponse(ui, state, pending.connectUrl);
+  if (pending.stage !== "signin") return errorPage("This sign-in was already completed. If you are not connected, start again from your MCP client.", 409);
+  if (!fromThisBrowser) {
     return errorPage(
       "This sign-in was not started in this browser, so it was not completed and nobody was given access. If someone sent you this link, do not try again. To connect your own app, start from your MCP client.",
       403,
     );
   }
 
-  // From here on the request is the starting browser's. Its cookie stays: every poll must carry it too.
   const { bindingHash } = pending;
-  const headers = new Headers();
-  const nonce = hex(crypto.getRandomValues(new Uint8Array(16)));
   const failed = async (message: string): Promise<Response> => {
-    // A second request racing a successful one must not undo it.
-    if ((await loadPending(env.OAUTH_KV, state))?.stage === "signin") await savePending(env.OAUTH_KV, state, { stage: "failed", message, bindingHash });
-    return html(returnPage("Sign-in failed", "Close this window and start again from your MCP client.", nonce), 400, headers, nonce);
+    const headers = new Headers();
+    // A second request racing a successful one must not undo it, nor clear the cookie it still needs.
+    if ((await loadPending(env.OAUTH_KV, state))?.stage === "signin") {
+      await deletePending(env.OAUTH_KV, state);
+      await clearBinding(headers, state);
+    }
+    return html(page("Sign-in failed", `<h1>Sign-in failed</h1><p>${escapeHtml(message)}</p>`), 400, headers);
   };
 
   const code = url.searchParams.get("code") ?? "";
@@ -572,62 +629,49 @@ async function signInReturn(request: Request, url: URL, env: HostedEnv, deps: Ho
     await signIn.close();
   }
   if (result.status === "failed") return failed(result.message);
-  await savePending(env.OAUTH_KV, state, { stage: "signedin", userToken: result.userToken, user: result.user, bindingHash });
-  return html(returnPage("Signed in", "You can close this window and go back to the page where you started.", nonce), 200, headers, nonce);
+  // Recorded first, so a replay of this address finds the code already used.
+  const signedIn = { userToken: result.userToken, user: result.user, bindingHash };
+  await savePending(env.OAUTH_KV, state, { stage: "signedin", ...signedIn });
+
+  const access = deps.access(env);
+  let outcome: Outcome;
+  try {
+    outcome = await resolveSignedIn(request, state, env, access, signedIn);
+  } catch (error) {
+    if (isAuthorizationError(error)) throw error;
+    console.warn("Finishing the sign-in failed:", error instanceof Error ? error.message : String(error));
+    await deletePending(env.OAUTH_KV, state);
+    return errorPage("The sign-in could not be finished. Start again from your MCP client.", 502, await clearBinding(new Headers(), state));
+  } finally {
+    await access.close();
+  }
+  if (outcome.kind === "finished") return redirect(outcome.redirectTo, outcome.headers);
+  if (outcome.kind === "refused") return errorPage(outcome.message, outcome.status, outcome.headers);
+  return connectResponse(ui, state, outcome.connectUrl);
 }
 
+/** The Connect page's poll: only the browser that started the sign-in may follow it. */
 async function poll(request: Request, state: string, env: HostedEnv, deps: HostedDeps): Promise<Response> {
   const pending = state ? await loadPending(env.OAUTH_KV, state) : null;
   if (!pending) return json({ error: "This sign-in expired. Start again from your MCP client." }, 410);
-  // Only the browser that started the sign-in may follow it: not someone who has
-  // only learned `state`. Refused without touching the pending record.
+  // Not someone who has only learned `state`. Refused without touching the pending record.
   if (!(await startedInThisBrowser(request, state, pending.bindingHash))) {
     return json({ error: "This sign-in was not started in this browser. Start again from your MCP client." }, 403);
   }
-  const { bindingHash } = pending;
-  const oauth = env.OAUTH_PROVIDER;
+  // Before the return address has run there is nothing to do: only it redeems, in the starting browser.
+  if (pending.stage === "signin") return json({ status: "pending" }, 202);
 
-  /** Ends the flow: the library consumes the state, then the pending record goes. */
-  const finish = async (user: SignedInUser, grantId: string): Promise<Response> => {
-    const resumed = await oauth.finishUpstream(request);
-    await deletePending(env.OAUTH_KV, state);
-    const original: AuthRequest = resumed.request;
-    const props: HostedProps = { userId: user.sub, ...(user.email ? { email: user.email } : {}), grantId };
-    const { redirectTo } = await oauth.completeAuthorization({ request: original, userId: user.sub, metadata: {}, scope: original.scope, props });
-    return json({ redirectTo }, 200, await clearBinding(resumed.headers, state));
+  const asJson = (outcome: Outcome): Response => {
+    if (outcome.kind === "finished") return json({ redirectTo: outcome.redirectTo }, 200, outcome.headers);
+    if (outcome.kind === "refused") return json({ error: outcome.message }, outcome.status, outcome.headers);
+    return json({ status: "connect", connectUrl: outcome.connectUrl }, 202);
   };
-  const refuse = async (status: number, message: string): Promise<Response> => {
-    const resumed = await oauth.finishUpstream(request);
-    await deletePending(env.OAUTH_KV, state);
-    return json({ error: message }, status, await clearBinding(resumed.headers, state));
-  };
-
   const deadline = Date.now() + (deps.pollWindowMs ?? POLL_WINDOW_MS);
   const access = deps.access(env);
   try {
-    // stage "signin": wait for the return address to store who signed in. Alter is
-    // never asked here: only the return address, in the starting browser, redeems.
-    let current: Pending = pending;
-    while (current.stage === "signin") {
-      if (Date.now() + SIGNIN_CHECK_INTERVAL_MS > deadline) return json({ status: "pending" }, 202);
-      await sleep(SIGNIN_CHECK_INTERVAL_MS);
-      const reloaded = await loadPending(env.OAUTH_KV, state);
-      if (!reloaded) return json({ error: "This sign-in expired. Start again from your MCP client." }, 410);
-      current = reloaded;
-    }
-    if (current.stage === "failed") {
-      await deletePending(env.OAUTH_KV, state);
-      return json({ error: current.message }, 400, await clearBinding(new Headers(), state));
-    }
-    if (current.stage === "signedin") {
-      if (!isAllowed(current.user, parseAllowedUsers(env.ALLOWED_USERS))) return refuse(403, "This account may not use this server.");
-      const found = await access.find(current.userToken);
-      if (found) return finish(current.user, found.grantId);
-      const connectUrl = await access.connect(current.userToken);
-      await savePending(env.OAUTH_KV, state, { stage: "connect", userToken: current.userToken, user: current.user, connectUrl, bindingHash });
-      return json({ status: "connect", connectUrl }, 202);
-    }
-    const connecting = current;
+    // Normally the return address finishes this stage; a poll can, if that request stopped part way.
+    if (pending.stage === "signedin") return asJson(await resolveSignedIn(request, state, env, access, pending));
+    const connecting = pending;
 
     // stage "connect": wait for the person's new connection to appear.
     for (;;) {
@@ -636,9 +680,9 @@ async function poll(request: Request, state: string, env: HostedEnv, deps: Hoste
         found = await access.find(connecting.userToken);
       } catch {
         // Typically the identity-provider token expired while connecting.
-        return refuse(400, "The sign-in expired before the connection finished. Start again from your MCP client.");
+        return asJson(await refuseFor(request, state, env, 400, "The sign-in expired before the connection finished. Start again from your MCP client."));
       }
-      if (found) return finish(connecting.user, found.grantId);
+      if (found) return asJson(await finishFor(request, state, env, connecting.user, found.grantId));
       if (Date.now() + CONNECT_CHECK_INTERVAL_MS > deadline) break;
       await sleep(CONNECT_CHECK_INTERVAL_MS);
     }
