@@ -105,8 +105,8 @@ Run the server as a Cloudflare Worker so claude.ai, Claude Code and other client
 What happens when someone connects a client:
 
 1. The client registers itself and opens the Worker's consent page, which names the client and where its access will go.
-2. They choose **Allow and sign in**. A window opens with your app's sign-in page, through Alter. When they have signed in, Alter sends that window back to the Worker with a one-time code, and the Worker accepts it only in the browser that started the sign-in.
-3. The Worker checks they are on `ALLOWED_USERS`, then asks Alter, with their identity-provider token, for their own Notion connection delegated to this server's agent. If they have none yet, the page offers **Connect Notion**: they connect it once through Alter Connect, delegated to the agent.
+2. They choose **Allow and sign in**. The same tab goes straight to your app's sign-in page, through Alter. When they have signed in, Alter sends the browser back to the Worker with a one-time code, the Worker accepts it only in the browser that started the sign-in, and they land back in their client.
+3. The Worker checks they are on `ALLOWED_USERS`, then asks Alter, with their identity-provider token, for their own Notion connection delegated to this server's agent. If they have none yet, they see one more page, **Connect Notion**: they connect it once through Alter Connect, delegated to the agent.
 4. The client gets a token for this server bound to that one connection. Every tool call uses it, so nobody can reach another person's Notion. Tokens are stored hashed in Workers KV.
 
 This is the MCP standard's authorization flow, so it works the same in any MCP client that supports remote servers, not only Claude. [How sign-in works](https://github.com/AlterAIDev/multi-user-mcp-servers#how-sign-in-works-on-a-hosted-server) shows each step and what the client, the server, Alter and your identity provider each see: the client never sees your password, your identity-provider token or the provider credential.
@@ -147,7 +147,7 @@ Until it is registered, Alter refuses to start a sign-in and the page says so. I
 
 If someone reconnects their Notion in Alter later, their client's next call is refused until they sign in again, which picks up the new connection.
 
-A sign-in finishes only in the browser that started it: the Worker redeems Alter's one-time code only for the browser holding the cookie it set with the sign-in page, so a sign-in link sent to someone else gives the sender nothing. Still start sign-ins only from your MCP client, and never complete a sign-in or connect link someone sends you.
+A sign-in finishes only in the browser that started it: the Worker redeems Alter's one-time code only for the browser holding the cookie it set when they chose **Allow and sign in**, so a sign-in link sent to someone else gives the sender nothing. Still start sign-ins only from your MCP client, and never complete a sign-in or connect link someone sends you.
 
 To approve held requests from Slack instead of the Wallet, add [`slack-approvals`](../slack-approvals).
 

@@ -5,8 +5,9 @@
 //   2. opens the consent page, then
 //   3. chooses "Allow and sign in", which makes the server start a sign-in
 //      with Alter in redirect mode.
-// Step 3 answers "Sign in to <server>" when Alter accepted the return URL, and
-// "This server is not set up for sign-in yet" when it refused it.
+// Step 3 redirects the browser to Alter's sign-in page when Alter accepted the
+// return URL, and answers "This server is not set up for sign-in yet" when it
+// refused it.
 //
 // Side effects, per server and run: one registered OAuth client stays in the
 // Worker's KV, and one Alter sign-in session is started and left to expire.
@@ -110,7 +111,10 @@ export async function check(origin) {
     body: new URLSearchParams({ handle: unescapeHtml(handle), decision: "approve" }),
   });
   const startText = pageText(await start.text());
-  if (start.status === 200 && /Sign in to /.test(startText)) return { ok: true, detail: "starts a sign-in" };
+  const location = start.headers.get("location") ?? "";
+  if (start.status === 302 && URL.canParse(location) && new URL(location).origin !== new URL(origin).origin) {
+    return { ok: true, detail: `starts a sign-in at ${new URL(location).host}` };
+  }
   if (/not set up for sign-in yet/.test(startText)) {
     return {
       ok: false,

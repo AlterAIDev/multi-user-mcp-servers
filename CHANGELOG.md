@@ -4,6 +4,7 @@ All notable changes to the Alter multi-user MCP servers are documented here.
 
 ## Unreleased
 
+- Hosted sign-in is one page: **Allow and sign in** goes straight to the identity provider in the same tab and back to the client, with no separate "Sign in to …" page or popup. A person with no connection yet still sees one **Connect** page. `pnpm check:hosted` now expects the redirect.
 - `docs/deploy-hosted.md`: one checklist for running the servers on Cloudflare behind one Alter app, including the two app-wide steps that are easy to miss: registering every server's return URL (Identity Provider → Manage provider → Sign-in protection) and turning on sign-in protection.
 - `pnpm check:hosted`: checks that each hosted server can start a sign-in, the step Alter refuses when the server's return URL is not registered.
 - `docs/idp-quickstart.md` leads with Alter Accounts (Alter-hosted sign-in with Google), uses `alter identity-providers setup-guide` for Auth0 and Okta, and registers both of Alter's callback URLs. Every server's README names the exact place to register its return URL.
