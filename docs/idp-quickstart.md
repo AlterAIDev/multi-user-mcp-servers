@@ -1,37 +1,72 @@
-# 5-Minute OIDC Identity Provider Quickstart (Auth0 or Okta Free Tier)
+# Identity Provider Quickstart
 
-Every hosted server in this repository authenticates each user through the OIDC identity provider configured on your Alter app. The MCP server itself **never holds your IdP client secret or any provider token**.
+Every hosted server in this repository signs each person in through the identity provider configured on your Alter app, then acts only with that person's own connected accounts. The MCP server itself **never holds an identity-provider secret or any provider token**.
 
-If you already run Okta, Microsoft Entra ID, Auth0, WorkOS, or Clerk in production, connect that tenant directly in the [Alter portal](https://portal.alterauth.com) (see [Alter identity provider docs](https://docs.alterauth.com/admin/identity-provider)). If you want a fast sandbox to test two-user isolation (`alice` and `bob`) in under 5 minutes, use either free tier below.
+Pick one:
 
-## Option A: Auth0 Free Tier (~3 minutes)
+| | Alter Accounts (Option A) | Your own provider (Options B and C) |
+|---|---|---|
+| Best for | A public launch, a demo, or a team with no identity provider yet | A company that already signs people in with Okta, Entra ID, Auth0, WorkOS or Clerk |
+| Setup | A few clicks in the Alter portal, nothing at a third party | An OIDC application at the provider, then its issuer, client ID and secret in Alter |
+| Who can sign in | Anyone with a Google account (or email), or only people you invite or listed domains | Your provider's directory |
 
-1. Sign in to [manage.auth0.com](https://manage.auth0.com) and go to **Applications → Create Application**.
-2. Name it `Alter MCP` and choose **Regular Web Applications**.
-3. Under **Settings**, copy:
-   - **Domain** (your OIDC Issuer URL is `https://<your-domain>/`)
-   - **Client ID**
-   - **Client Secret**
-4. In the [Alter portal](https://portal.alterauth.com), open your app → **Identity Provider**, select **Auth0 / OIDC**, and paste the Issuer URL, Client ID, and Client Secret.
-5. Copy the **Redirect URI** shown in Alter and paste it into Auth0 under **Allowed Callback URLs**, then save.
-6. Create two test users in Auth0 (**User Management → Users**), e.g. `alice@demo.local` and `bob@demo.local`, so you can verify two-user isolation against the same hosted MCP Worker.
+Whichever you pick, finish with [the hosted deployment checklist](deploy-hosted.md): every server's return URL must be registered on the app before anyone can sign in.
 
-## Option B: Okta Free Developer Edition (~4 minutes)
+## Option A: Alter Accounts (about 2 minutes)
 
-1. Sign in to your Okta Admin Console and go to **Applications → Applications → Create App Integration**.
-2. Choose **OIDC - OpenID Connect** and **Web Application**.
-3. Copy the **Issuer URL** (e.g., `https://<your-okta-domain>/oauth2/default`), **Client ID**, and **Client Secret**.
-4. In the [Alter portal](https://portal.alterauth.com), open your app → **Identity Provider**, configure OIDC with those values, and copy Alter's **Redirect URI**.
-5. Paste Alter's Redirect URI into Okta's **Sign-in redirect URIs**, assign two test users (or **Everyone** in your dev org), and save.
+Alter hosts the sign-in page for your app's users, at your app's own address, with your app's name.
 
-## Lock Down Access on Your Hosted Worker
+1. In the [Alter portal](https://portal.alterauth.com), open your app, then **Identity Provider**.
+   - **No provider yet:** under **Alter Accounts**, select **Set up Alter Accounts**.
+   - **Already on another provider:** select **Manage provider**, then **Switch to Alter Accounts**. Its users are kept and matched on their first sign-in; turn on **Match by email** to match them automatically.
+2. Choose:
+   - **Label:** the last part of the sign-in address (`https://accounts.alterauth.com/<label>`). It can never be changed.
+   - **Sign-in methods:** **Google** for "sign in with Gmail". Add **Emailed code** for people without a Google account.
+   - **Who can sign up:** **Anyone** for a public server; **Invited people only** or **Only listed email domains** otherwise.
+3. Turn it on. People can sign in at once: no invitation and no account created ahead of time.
 
-When deploying any server in `packages/*-mcp` to Cloudflare Workers, set `ALLOWED_USERS` to restrict who can sign in:
+Google sign-in uses Alter's own Google client unless you add yours under **Use your own Google client** (then Google's consent screen shows your app's name instead of Alter's). Full reference: [Alter Accounts](https://docs.alterauth.com/admin/alter-accounts).
+
+## Option B: Auth0 free tier (about 5 minutes)
+
+The CLI prints the exact steps, the values to register at Auth0, and the command that finishes the setup:
 
 ```bash
-# Allow specific verified emails, user IDs, or a whole verified company domain:
-npx wrangler secret put ALLOWED_USERS
-# Example value: @yourcompany.com
+alter identity-providers setup-guide --idp auth0 --output table
 ```
+
+In short:
+
+1. In [manage.auth0.com](https://manage.auth0.com), **Applications → Applications → Create Application**, name it `Alter MCP`, type **Regular Web Application**. Note the tenant's issuer URL (the guide shows its format).
+2. Under **Allowed Callback URLs**, register **both** callback URLs the guide prints (Alter's sign-in callback and its Wallet callback), and the logout URL it prints under **Allowed Logout URLs**. Save.
+3. Run the guide's `next_command`. It opens the Alter portal, where you type the client ID and secret, so neither passes through your terminal.
+4. For a two-person isolation test, create two users (**User Management → Users**), e.g. `alice@demo.local` and `bob@demo.local`.
+
+## Option C: Okta free developer edition (about 5 minutes)
+
+```bash
+alter identity-providers setup-guide --idp okta --output table
+```
+
+1. In the Okta Admin Console, **Applications → Applications → Create App Integration**, choose **OIDC - OpenID Connect** and **Web Application**.
+2. Register **both** callback URLs the guide prints under **Sign-in redirect URIs**, and its logout URL under **Sign-out redirect URIs**. Assign two test users, or **Everyone** in a dev org. Save.
+3. Run the guide's `next_command` and type the client ID and secret in the Alter portal.
+
+For Clerk, WorkOS or any other OIDC provider, run the same command with `--idp clerk`, `--idp workos` or `--idp custom_oidc`. Reference: [Connecting an identity provider](https://docs.alterauth.com/admin/identity-provider).
+
+## Then: return URLs, sign-in protection and who may sign in
+
+These belong to the app, not the provider, so they apply to every option above:
+
+1. **Register each server's return URL:** **Identity Provider → Manage provider → Sign-in protection → Return URLs**, one per server: `https://<worker address>/authorize/return`. Until it is registered, no one can sign in to that server.
+2. **Turn on Require sign-in protection** in the same card.
+3. **Choose who may sign in** with each Worker's `ALLOWED_USERS` secret:
+
+```bash
+npx wrangler secret put ALLOWED_USERS
+# Examples: @yourcompany.com   or   alice@example.com,bob@example.com   or   *
+```
+
+[The hosted deployment checklist](deploy-hosted.md) has every step, and `pnpm check:hosted` confirms each server can start a sign-in.
 
 Need help wiring this up with your production Okta or Entra ID tenant (plus SIEM audit streaming or an on-prem vault)? [Book a 20-minute architecture review](https://alterauth.com?utm_source=github&utm_medium=docs&utm_campaign=multi-user-mcp-servers) or email [founders@alterauth.com](mailto:founders@alterauth.com).

@@ -100,7 +100,7 @@ Reads run automatically with no prompt fatigue. Approve held actions in the Alte
 claude mcp add --transport http alter-onboarding https://mcp.alterauth.com/mcp
 ```
 
-**Or run manually:** follow **Set up** in any package README to get an `ALTER_AGENT_API_KEY` (need a 5-minute free-tier test IdP? See [docs/idp-quickstart.md](docs/idp-quickstart.md)), then connect locally with `npx` (works with all 13 `@alter-ai/*-mcp` packages) or deploy to Cloudflare Workers for your whole team:
+**Or run manually:** follow **Set up** in any package README to get an `ALTER_AGENT_API_KEY` (no identity provider yet? See [docs/idp-quickstart.md](docs/idp-quickstart.md)), then connect locally with `npx` (works with all 13 `@alter-ai/*-mcp` packages) or deploy to Cloudflare Workers for your whole team:
 
 ```bash
 claude mcp add gmail --env ALTER_AGENT_API_KEY=<agent key> -- npx -y @alter-ai/gmail-mcp
@@ -141,14 +141,15 @@ No code from this repository is required. Give your MCP server an `ALTER_AGENT_A
 
 ## Hosting & Enterprise / Company IdP
 
-- **Works with any OIDC IdP:** Okta, Microsoft Entra ID, Auth0, WorkOS, Clerk, or any standard OIDC provider.
+- **Works with any IdP:** Alter Accounts (Alter-hosted sign-in with Google, no setup at a third party), or Okta, Microsoft Entra ID, Auth0, WorkOS, Clerk, or any standard OIDC provider.
 - **Host the MCP servers and Alter your way:** Run Alter Cloud with self-hosted Cloudflare Workers, **self-host Alter alongside the MCP servers** in your own VPC / on-prem vault, or **have us host both** for your organization — with company-wide policy and audit streaming to your SIEM.
 - **Deploying for your team?** **[Book a 20-minute architecture review](https://alterauth.com?utm_source=github&utm_medium=readme&utm_campaign=multi-user-mcp-servers)** or email [founders@alterauth.com](mailto:founders@alterauth.com).
 
 ## Docs & contributing
 
 - [Hosted OAuth 2.1 sign-in & security model](docs/hosted-sign-in.md) — consent flow, trust boundaries, token lifetimes
-- [5-minute Auth0 / Okta IdP quickstart](docs/idp-quickstart.md) — set up a free-tier IdP for two-user testing
+- [Identity provider quickstart](docs/idp-quickstart.md) — Alter Accounts in a few clicks, or a free-tier Auth0 / Okta tenant
+- [Hosted deployment checklist](docs/deploy-hosted.md) — every step to run the servers on Cloudflare, and the sign-in check
 - [75-second two-user demo script](docs/demo-script.md) — Alice vs. Bob isolation walkthrough
 - [Contributing & directory rules](CONTRIBUTING.md) — shared-file checks, Slack approval renderers, and local dev commands
 

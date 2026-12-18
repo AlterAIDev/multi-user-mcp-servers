@@ -4,6 +4,9 @@ All notable changes to the Alter multi-user MCP servers are documented here.
 
 ## Unreleased
 
+- `docs/deploy-hosted.md`: one checklist for running the servers on Cloudflare behind one Alter app, including the two app-wide steps that are easy to miss: registering every server's return URL (Identity Provider → Manage provider → Sign-in protection) and turning on sign-in protection.
+- `pnpm check:hosted`: checks that each hosted server can start a sign-in, the step Alter refuses when the server's return URL is not registered.
+- `docs/idp-quickstart.md` leads with Alter Accounts (Alter-hosted sign-in with Google), uses `alter identity-providers setup-guide` for Auth0 and Okta, and registers both of Alter's callback URLs. Every server's README names the exact place to register its return URL.
 - Hosted servers keep each sign-in bound to its browser until the flow ends: every poll of `/authorize/wait` now requires the per-sign-in cookie, not only the return address. Before this, anyone who learned a sign-in's `state` (from a URL, browser history or a log) could read that person's Connect link, connect an account of their own into that person's identity, or cancel the sign-in. A sign-in in progress while a server is upgraded has to be started again.
 - `check_approval` reports only approvals held through the caller's own connection. Every request is tagged with a hash of the connection it acts through (Alter's `thread_id`), and an approval whose tag differs, or an id that is not a UUID, answers "not found". Before this, one person could read another's approval status and decision note by its id, because one agent key serves everyone on a hosted server. Approvals held before the upgrade answer "not found"; they can still be checked in the Alter Wallet.
 - Hosted servers refuse a token whose pinned connection id is blank instead of falling back to any connection of the provider, and never list connections without the person's identity-provider token.
