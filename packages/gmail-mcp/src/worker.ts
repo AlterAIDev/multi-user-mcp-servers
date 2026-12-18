@@ -11,6 +11,13 @@ export default hostedWorker<Env>((options) => new OAuthProvider(options), {
   title: "Alter Gmail MCP",
   accountName: "Gmail",
   provider: "google",
+  // One Google connection can serve Gmail, Calendar and Drive: this server's delegation is
+  // narrowed to its own scopes, and only the Google account the person signed in with is used.
+  scopes: [
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/gmail.compose",
+  ],
+  sameAccountAsSignIn: true,
   makeServer(env, grantId) {
     // grantId is the signed-in person's own Gmail connection, pinned at sign-in.
     const caller = createAlterCaller(loadConfig({ ALTER_AGENT_API_KEY: env.ALTER_AGENT_API_KEY, ALTER_GRANT_ID: grantId }), "google", SERVER_NAME);

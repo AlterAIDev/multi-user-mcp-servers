@@ -97,6 +97,8 @@ npx wrangler secret put ALTER_SIGNIN_KEY
 npx wrangler secret put ALLOWED_USERS
 ```
 
+Each person connects their Google account once, in the same tab, the first time they sign in. The Worker uses only the Google account they signed in with, and narrows its access to this server's scopes (`calendar.readonly` and `calendar.events`), so the same Google account can serve the Gmail and Drive servers too, each limited to its own scopes. The Google provider on the Alter app must include these scopes: until it does, connecting stops with a message naming them.
+
 Register the Worker's sign-in return URL on the Alter app: in the Alter dashboard, open the app's **Identity Provider** page, then **Manage provider**, and in the **Sign-in protection** card add this exact address under **Return URLs** and save (use your own domain instead if the Worker is served from one). Until it is registered, Alter refuses to start a sign-in and the page says so. In the same card, turn on **Require sign-in protection**. The [hosted deployment checklist](https://github.com/AlterAIDev/multi-user-mcp-servers/blob/main/docs/deploy-hosted.md) covers every step, and `pnpm check:hosted` confirms each server can start a sign-in.
 
 ```

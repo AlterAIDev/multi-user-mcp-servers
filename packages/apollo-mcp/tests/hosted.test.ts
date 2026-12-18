@@ -3,24 +3,30 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
-import { Agent } from "@alter-ai/alter-sdk";
+import { Agent, App } from "@alter-ai/alter-sdk";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 import { ApprovalNotFoundError, connectionThreadId, createAlterCaller, describeError } from "../src/alter.js";
 
 import {
   type Access,
+  type Connection,
+  type ConnectionRules,
   type HostedEnv,
   type KvLike,
   type RedeemResult,
   type SignIn,
+  ConnectStartError,
   SignInStartError,
+  alterAccess,
+  confirmConnection,
   consentPage,
+  delegatedConnections,
+  delegatedKeys,
   handleAuthorize,
   hostedWorker,
   isAllowed,
   loadPending,
-  newestDelegatedKey,
   parseAllowedUsers,
   providerOptions,
   savePending,
@@ -39,6 +45,7 @@ const AUTH_REQUEST = {
 };
 const ANA = { sub: "user_1", email: "ana@example.com" };
 const RETURN_URL = `${ORIGIN}/authorize/return`;
+const CONNECTED_URL = `${ORIGIN}/authorize/connected`;
 /** The one-time code the fake Alter hands the browser that signed in as Ana. */
 const CODE = "one-time-code-ana";
 const BINDING_COOKIE = /^__Host-alter-signin-[0-9a-f]{16}$/;
@@ -69,11 +76,31 @@ interface Options {
   user?: { sub: string; email?: string };
   allowed?: string;
   startFails?: boolean;
-  /** The connection Access.find returns for each call, in order (the last repeats). */
-  found?: ({ grantId: string } | null | "throw")[];
+  /** What Access.list returns for each call, in order (the last repeats). */
+  connections?: (Connection[] | "throw")[];
+  /** Connections already confirmed for user_1: brought back from Connect by an earlier sign-in. */
+  confirmed?: string[];
+  /** What Access.connect throws. */
+  connectFails?: Error;
+  rules?: ConnectionRules;
+  /** Another setup's KV: a later sign-in to the same Worker. */
+  kv?: ReturnType<typeof memoryKv>;
   /** Runs inside the first redeem, before it answers. */
   duringRedeem?: () => Promise<void>;
 }
+
+const GMAIL = ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.compose"];
+const GOOGLE_RULES: ConnectionRules = { scopes: GMAIL, sameAccountAsSignIn: true };
+
+/** One of the person's connections delegated to the agent, as Access.list returns it. */
+const connection = (grantId: string, over: Partial<Connection> = {}): Connection => ({
+  grantId,
+  parentGrantId: `parent_${grantId}`,
+  account: "ana@example.com",
+  scopeConstraint: null,
+  createdAt: "2026-12-17T00:00:00Z",
+  ...over,
+});
 
 const cookieOf = (request: Request, name: string) =>
   (request.headers.get("cookie") ?? "")
@@ -120,7 +147,7 @@ function setup(options: Options = {}) {
       return { redirectTo: "https://claude.ai/api/mcp/auth_callback?code=abc&state=client-state" };
     },
   };
-  const kv = memoryKv();
+  const kv = options.kv ?? memoryKv();
   const env = {
     OAUTH_KV: kv,
     OAUTH_PROVIDER: helpers as unknown as OAuthHelpers,
@@ -146,24 +173,36 @@ function setup(options: Options = {}) {
     },
     close: async () => undefined,
   };
-  const found = [...(options.found ?? [{ grantId: "grant_ana" }])];
+  const listed = [...(options.connections ?? [[connection("grant_ana")]])];
   const access: Access = {
-    find: async (userToken) => {
-      calls.push({ name: "find", args: [userToken] });
-      const next = found.length > 1 ? found.shift() : found[0];
+    list: async (userToken) => {
+      calls.push({ name: "list", args: [userToken] });
+      const next = listed.length > 1 ? listed.shift() : listed[0];
       if (next === "throw") throw new Error("token expired");
-      return next ?? null;
+      return next ?? [];
     },
-    connect: async (userToken) => {
-      calls.push({ name: "connect", args: [userToken] });
-      return "https://connect.example.com/session/1";
+    connect: async (userToken, returnUrl) => {
+      calls.push({ name: "connect", args: [userToken, returnUrl] });
+      if (options.connectFails) throw options.connectFails;
+      return `https://connect.example.com/session/${calls.filter((call) => call.name === "connect").length}`;
+    },
+    revoke: async (revoked) => {
+      calls.push({ name: "revoke", args: [revoked.grantId] });
     },
     close: async () => undefined,
   };
-  const run = (request: Request) => handleAuthorize(request, env, UI, { signIn: () => signIn, access: () => access, pollWindowMs: 0 });
+  const site = { ...UI, ...options.rules };
+  const ready = Promise.all((options.confirmed ?? ["grant_ana"]).map((grantId) => confirmConnection(kv, grantId, "user_1")));
+  const run = async (request: Request) => {
+    await ready;
+    return handleAuthorize(request, env, site, { signIn: () => signIn, access: () => access });
+  };
   const names = () => calls.map((call) => call.name);
   const count = (name: string) => names().filter((called) => called === name).length;
+  const argsOf = (name: string) => calls.filter((call) => call.name === name).map((call) => call.args);
   const completed = () => calls.find((call) => call.name === "completeAuthorization")?.args[0] as { userId: string; props: unknown } | undefined;
+  /** The pending sign-in records in KV (confirmed connections are kept apart, under their own prefix). */
+  const pendingRecords = () => [...kv.data].filter(([key]) => key.startsWith("alter-signin:"));
   /** A browser: keeps the cookies the Worker sets and sends them back, as a real one does. */
   const browser = () => {
     const jar = new Map<string, string>();
@@ -183,7 +222,7 @@ function setup(options: Options = {}) {
     const bindingName = () => [...jar.keys()].find((name) => BINDING_COOKIE.test(name));
     return { jar, send, bindingName };
   };
-  return { run, calls, names, count, completed, kv, browser };
+  return { run, calls, names, count, argsOf, completed, kv, pendingRecords, browser };
 }
 
 const approveForm = (decision: string) =>
@@ -192,10 +231,20 @@ const approveForm = (decision: string) =>
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: `handle=handle_1&decision=${decision}`,
   });
-const wait = (state = STATE) => new Request(`${ORIGIN}/authorize/wait?state=${encodeURIComponent(state)}`);
 /** The request Alter's redirect makes the browser send: the return address with a code (or an error) and the state. */
 const comeBack = (params: Record<string, string> = { code: CODE }, state = STATE) =>
   new Request(`${RETURN_URL}?${new URLSearchParams({ ...params, state })}`);
+/** Where Alter's Connect sends the browser back: the address the Worker gave it, plus the outcome. */
+const connectedBack = (params: Record<string, string>, state = STATE) => new Request(`${CONNECTED_URL}?${new URLSearchParams({ state, ...params })}`);
+const connectedWith = (grantId: string, state = STATE) => connectedBack({ alter_connect_success: "true", grant_id: grantId, provider: "google" }, state);
+/** The Connect page's button. */
+const connectAgain = (state = STATE) =>
+  new Request(`${ORIGIN}/authorize/connect`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ state }).toString(),
+  });
+const TO_CLIENT = "https://claude.ai/api/mcp/auth_callback?code=abc&state=client-state";
 
 test("the consent page names the client (escaped), where access goes, and that each person uses their own account", async () => {
   const { run } = setup();
@@ -206,6 +255,7 @@ test("the consent page names the client (escaped), where access goes, and that e
   assert.match(body, /<strong>claude\.ai<\/strong>/);
   assert.match(body, /your own Gmail/);
   assert.match(response.headers.get("content-security-policy") ?? "", /frame-ancestors 'none'/);
+  assert.doesNotMatch(response.headers.get("content-security-policy") ?? "", /script-src/, "no page runs a script");
   assert.match(response.headers.get("set-cookie") ?? "", /consent=1/);
 });
 
@@ -227,7 +277,7 @@ test("deny redirects back to the client without starting a sign-in", async () =>
 });
 
 test("allow sends the browser straight to the identity provider, bound to this browser with a cookie, with no page of its own", async () => {
-  const { run, calls, names, kv } = setup();
+  const { run, calls, names, kv, pendingRecords } = setup();
   const response = await run(approveForm("approve"));
   assert.equal(response.status, 302);
   assert.equal(response.headers.get("location"), "https://idp.example.com/authorize?x=1");
@@ -246,7 +296,7 @@ test("allow sends the browser straight to the identity provider, bound to this b
   assert.match(binding, /; Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=2700$/);
   assert.ok(!(response.headers.get("location") ?? "").includes(value), "the binding value goes only into the cookie");
 
-  const [key, stored] = [...kv.data.entries()][0] ?? [];
+  const [[key, stored] = []] = pendingRecords();
   assert.ok(stored && !stored.includes("alter-session-secret"), "KV holds only ciphertext");
   assert.ok(key && !key.includes(STATE), "KV keys are hashed");
   const pending = (await loadPending(kv, STATE)) as { stage: string; sessionToken: string; bindingHash: string };
@@ -258,100 +308,255 @@ test("allow sends the browser straight to the identity provider, bound to this b
 });
 
 test("if Alter cannot start a bound sign-in, the person sees why and nothing is left pending", async () => {
-  const { run, kv } = setup({ startFails: true });
+  const { run, pendingRecords } = setup({ startFails: true });
   const response = await run(approveForm("approve"));
   assert.equal(response.status, 502);
   assert.match(await response.text(), /could not be started/);
-  assert.equal(kv.data.size, 0);
+  assert.equal(pendingRecords().length, 0);
   assert.ok(!response.headers.getSetCookie().some((line) => line.startsWith("__Host-alter-signin-")));
 });
 
-test("the poll never asks Alter and never completes before the return address has run", async () => {
-  const { browser, names, count } = setup();
-  const page = browser();
-  await page.send(approveForm("approve"));
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const response = await page.send(wait());
-    assert.equal(response.status, 202);
-    assert.deepEqual(await response.json(), { status: "pending" });
-  }
-  assert.deepEqual(names(), ["approveConsent", "beginUpstream", "start"], "no redeem, no connection lookup, no token");
-  assert.equal(count("completeAuthorization"), 0);
-});
-
 test("the normal flow: the browser comes back with a code, the Worker redeems it for that browser and sends it straight to the client", async () => {
-  const { browser, calls, names, count, completed, kv } = setup({ found: [{ grantId: "grant_ana" }] });
+  const { browser, calls, names, count, completed, pendingRecords } = setup();
   const page = browser();
   await page.send(approveForm("approve"));
   assert.ok(page.bindingName(), "the browser holds the binding cookie");
 
   const returned = await page.send(comeBack());
   assert.equal(returned.status, 302);
-  assert.equal(returned.headers.get("location"), "https://claude.ai/api/mcp/auth_callback?code=abc&state=client-state");
+  assert.equal(returned.headers.get("location"), TO_CLIENT);
   assert.equal(returned.headers.get("referrer-policy"), "no-referrer", "the return address's code is not passed on");
   assert.equal(returned.headers.get("cache-control"), "no-store");
   assert.deepEqual(calls.find((call) => call.name === "redeem")?.args, ["alter-session-secret", CODE]);
-  assert.deepEqual(calls.find((call) => call.name === "find")?.args, ["idp-token-ana"], "looked up with the person's own token");
+  assert.deepEqual(calls.find((call) => call.name === "list")?.args, ["idp-token-ana"], "looked up with the person's own token");
   assert.ok(!names().includes("connect"));
   assert.equal(completed()?.userId, "user_1");
   assert.deepEqual(completed()?.props, { userId: "user_1", email: "ana@example.com", grantId: "grant_ana" });
   assert.equal(count("redeem"), 1);
-  assert.equal(kv.data.size, 0, "the pending sign-in is gone");
+  assert.equal(pendingRecords().length, 0, "the pending sign-in is gone");
   assert.equal(page.bindingName(), undefined, "the binding cookie is cleared when the flow ends");
   assert.ok(!page.jar.has("upstream"), "and so is the library's");
 });
 
-test("a first-time person is shown Connect, then gets a token for the new connection", async () => {
-  const { browser, calls, names, count, completed, kv } = setup({ found: [null, null, { grantId: "grant_new" }] });
+test("a first-time person goes to Connect in the same tab, which brings the browser back to finish with the new connection", async () => {
+  const { browser, names, count, argsOf, completed, kv, pendingRecords } = setup({ connections: [[], [connection("grant_new")]], confirmed: [] });
   const page = browser();
   await page.send(approveForm("approve"));
 
   const returned = await page.send(comeBack());
-  assert.equal(returned.status, 200);
-  const body = await returned.text();
-  assert.match(body, /<h1>Connect your Gmail<\/h1>/);
-  assert.ok(body.includes(JSON.stringify("https://connect.example.com/session/1")), "the page opens the Connect link");
-  assert.ok(!body.includes("idp-token-ana") && !body.includes(CODE) && !body.includes("alter-session-secret"), "the page carries no credential");
-  assert.match(returned.headers.get("content-security-policy") ?? "", /script-src 'nonce-[0-9a-f]{32}'; connect-src 'self'/);
-  assert.equal(returned.headers.get("referrer-policy"), "no-referrer");
-  assert.deepEqual(calls.find((call) => call.name === "connect")?.args, ["idp-token-ana"]);
-  assert.ok(!names().includes("finishUpstream"), "the state is kept for the poll");
+  assert.equal(returned.status, 302, "no page of its own: straight to Connect");
+  assert.equal(returned.headers.get("location"), "https://connect.example.com/session/1");
+  assert.equal(returned.headers.get("referrer-policy"), "no-referrer", "the return address's code is not passed to Alter's page");
+  assert.deepEqual(argsOf("connect"), [["idp-token-ana", `${CONNECTED_URL}?state=${STATE}`]], "Connect returns to this Worker, for this sign-in");
+  assert.ok(!names().includes("finishUpstream"), "the state is kept for the way back");
   assert.ok(![...kv.data.values()].some((value) => value.includes("idp-token-ana")), "the identity-provider token is stored encrypted");
   assert.equal((await loadPending(kv, STATE))?.stage, "connect");
-  assert.ok(page.bindingName(), "the binding cookie stays: every poll needs it");
+  assert.ok(page.bindingName(), "the binding cookie stays: the way back needs it");
 
-  const second = await page.send(wait());
-  assert.equal(second.status, 202, "still connecting");
-  assert.equal(count("connect"), 1, "one Connect session, not one per poll");
-
-  const third = await page.send(wait());
-  assert.equal(third.status, 200);
-  assert.deepEqual(await third.json(), { redirectTo: "https://claude.ai/api/mcp/auth_callback?code=abc&state=client-state" });
+  const back = await page.send(connectedWith("grant_new"));
+  assert.equal(back.status, 302);
+  assert.equal(back.headers.get("location"), TO_CLIENT);
   assert.deepEqual(completed()?.props, { userId: "user_1", email: "ana@example.com", grantId: "grant_new" });
-  assert.equal(kv.data.size, 0);
+  assert.equal(pendingRecords().length, 0);
   assert.equal(page.bindingName(), undefined);
-});
 
-test("reloading the Connect page shows it again without redeeming twice; another browser gets nothing", async () => {
-  const { browser, count } = setup({ found: [null] });
-  const page = browser();
-  await page.send(approveForm("approve"));
-  assert.equal((await page.send(comeBack())).status, 200);
-  const again = await page.send(comeBack());
-  assert.equal(again.status, 200);
-  assert.match(await again.text(), /Connect your Gmail/);
-  const stranger = await browser().send(comeBack());
-  assert.equal(stranger.status, 409);
-  assert.ok(!(await stranger.text()).includes("connect.example.com"));
-  assert.equal(count("redeem"), 1);
+  // The connection is now confirmed: the next sign-in uses it with no Connect.
+  const next = setup({ kv, connections: [[connection("grant_new")]], confirmed: [] });
+  const later = next.browser();
+  await later.send(approveForm("approve"));
+  assert.equal((await later.send(comeBack())).headers.get("location"), TO_CLIENT);
+  assert.equal(next.count("connect"), 0);
   assert.equal(count("connect"), 1);
 });
 
-test("a return request without the binding cookie is refused and the code is never redeemed", async () => {
-  const { browser, names, kv } = setup();
+test("a connection never brought back from Connect by the person's own browser is not used", async () => {
+  const { browser, count, names } = setup({ connections: [[connection("grant_unconfirmed")]], confirmed: [] });
   const page = browser();
   await page.send(approveForm("approve"));
-  const before = [...kv.data.values()];
+  const returned = await page.send(comeBack());
+  assert.equal(returned.headers.get("location"), "https://connect.example.com/session/1", "sent to Connect to confirm one");
+  assert.equal(count("connect"), 1);
+  assert.ok(!names().includes("completeAuthorization"));
+
+  // Someone else's confirmation does not count either.
+  const other = setup({ connections: [[connection("grant_ana")]], confirmed: [] });
+  await confirmConnection(other.kv, "grant_ana", "user_2");
+  const visitor = other.browser();
+  await visitor.send(approveForm("approve"));
+  assert.equal((await visitor.send(comeBack())).headers.get("location"), "https://connect.example.com/session/1");
+});
+
+test("a reload or Back while connecting offers Connect again on a page with no link in it; the button starts a new session", async () => {
+  const { browser, count } = setup({ connections: [[]], confirmed: [] });
+  const page = browser();
+  await page.send(approveForm("approve"));
+  assert.equal((await page.send(comeBack())).status, 302);
+
+  const again = await page.send(comeBack());
+  assert.equal(again.status, 200);
+  const body = await again.text();
+  assert.match(body, /<h1>Connect your Gmail<\/h1>/);
+  assert.match(body, new RegExp(`<form method="post" action="/authorize/connect"><input type="hidden" name="state" value="${STATE}">`));
+  assert.ok(!body.includes("connect.example.com") && !body.includes("idp-token-ana") && !body.includes("alter-session-secret"), "the page carries no link or credential");
+  assert.doesNotMatch(again.headers.get("content-security-policy") ?? "", /script-src/);
+  assert.equal(count("redeem"), 1, "nothing is redeemed twice");
+
+  const restarted = await page.send(connectAgain());
+  assert.equal(restarted.status, 302);
+  assert.equal(restarted.headers.get("location"), "https://connect.example.com/session/2");
+
+  // Another browser gets nothing from either address.
+  const stranger = browser();
+  assert.equal((await stranger.send(comeBack())).status, 409);
+  const refused = await stranger.send(connectAgain());
+  assert.equal(refused.status, 403);
+  assert.ok(!(await refused.text()).includes("connect.example.com"));
+  assert.equal(count("connect"), 2);
+});
+
+test("a Connect that did not finish offers to try again, without echoing what the URL says", async () => {
+  const { browser, kv, names } = setup({ connections: [[]], confirmed: [] });
+  const page = browser();
+  await page.send(approveForm("approve"));
+  await page.send(comeBack());
+
+  const failed = await page.send(connectedBack({ alter_connect_error: "true", error_code: "access_denied", error_description: "Call 555-0100 to restore your account" }));
+  assert.equal(failed.status, 400);
+  const body = await failed.text();
+  assert.match(body, /Connecting your Gmail did not finish \(access_denied\)/);
+  assert.ok(!body.includes("555-0100"), "the description is not shown");
+  assert.match(body, /action="\/authorize\/connect"/);
+  assert.equal((await loadPending(kv, STATE))?.stage, "connect", "the person can try again");
+
+  const odd = await page.send(connectedBack({ alter_connect_error: "true", error_code: "<b>bold</b>" }));
+  assert.doesNotMatch(await odd.text(), /bold/);
+  assert.ok(!names().includes("completeAuthorization"));
+});
+
+test("a Connect return in another browser ends the sign-in, and the agent gives up the connection it names", async () => {
+  const bobs = connection("grant_bob", { account: "bob@example.com" });
+  const { browser, argsOf, count, kv, pendingRecords } = setup({ connections: [[], [bobs]], confirmed: [] });
+  const page = browser();
+  await page.send(approveForm("approve"));
+  assert.equal((await page.send(comeBack())).headers.get("location"), "https://connect.example.com/session/1");
+
+  // Connect brings a different browser back, naming a connection listed for this sign-in.
+  const bob = browser();
+  const landed = await bob.send(connectedWith("grant_bob"));
+  assert.equal(landed.status, 403);
+  assert.match(await landed.text(), /started in another browser.*nobody was given access/);
+  assert.deepEqual(argsOf("revoke"), [["grant_bob"]], "the agent gives that connection up");
+  assert.equal(pendingRecords().length, 0, "the sign-in is over");
+
+  // The sign-in is over: even with the connection's id, the starting browser cannot finish with it.
+  assert.equal((await page.send(connectedWith("grant_bob"))).status, 410);
+  // Nor does a later sign-in pick it up: it was never confirmed.
+  const next = setup({ kv, connections: [[bobs]], confirmed: [] });
+  const later = next.browser();
+  await later.send(approveForm("approve"));
+  assert.equal((await later.send(comeBack())).headers.get("location"), "https://connect.example.com/session/1", "sent to Connect, not to the client");
+  assert.equal(count("completeAuthorization") + next.count("completeAuthorization"), 0, "no token was issued");
+});
+
+test("a stray Connect return naming no connection of the person's changes nothing", async () => {
+  const { browser, names, kv } = setup({ connections: [[], [], [connection("grant_new")]], confirmed: [] });
+  const page = browser();
+  await page.send(approveForm("approve"));
+  await page.send(comeBack());
+
+  // Someone who learned `state` makes up a connection id: nothing is given up and the sign-in goes on.
+  const forger = browser();
+  forger.jar.set("upstream", "1");
+  assert.equal((await forger.send(connectedWith("grant_made_up"))).status, 403);
+  assert.ok(!names().includes("revoke"));
+  assert.equal((await loadPending(kv, STATE))?.stage, "connect");
+
+  // The person's own browser, back with an id that is not theirs, is asked to connect again.
+  const unknown = await page.send(connectedWith("grant_made_up"));
+  assert.equal(unknown.status, 409);
+  assert.match(await unknown.text(), /could not be found/);
+  assert.equal((await page.send(connectedWith("grant_new"))).headers.get("location"), TO_CLIENT);
+});
+
+test("Google: only the account the person signed in with is used; another one is given up and the person is asked again", async () => {
+  const wrong = connection("grant_bob", { account: "bob@example.com", scopeConstraint: GMAIL });
+  const right = connection("grant_ana_gmail", { account: "Ana@Example.com ", scopeConstraint: GMAIL });
+  const { browser, argsOf, completed, kv } = setup({ rules: GOOGLE_RULES, connections: [[], [wrong], [right, wrong]], confirmed: [] });
+  const page = browser();
+  await page.send(approveForm("approve"));
+  await page.send(comeBack());
+
+  const mismatch = await page.send(connectedWith("grant_bob"));
+  assert.equal(mismatch.status, 409);
+  const body = await mismatch.text();
+  assert.match(body, /You signed in as ana@example\.com, but connected Gmail as bob@example\.com/);
+  assert.match(body, /Connect the Gmail account you signed in with, <strong>ana@example\.com<\/strong>/);
+  assert.deepEqual(argsOf("revoke"), [["grant_bob"]]);
+  assert.equal((await loadPending(kv, STATE))?.stage, "connect");
+
+  assert.equal((await page.send(connectAgain())).status, 302);
+  assert.equal((await page.send(connectedWith("grant_ana_gmail"))).headers.get("location"), TO_CLIENT);
+  assert.deepEqual(completed()?.props, { userId: "user_1", email: "ana@example.com", grantId: "grant_ana_gmail" });
+});
+
+test("Google: at sign-in a confirmed connection is used only if it is the signed-in account and narrowed to the server's scopes", async () => {
+  const otherAccount = connection("grant_other", { account: "bob@example.com", scopeConstraint: GMAIL });
+  const notNarrowed = connection("grant_wide", { scopeConstraint: null });
+  const tooWide = connection("grant_calendar_too", { scopeConstraint: [...GMAIL, "https://www.googleapis.com/auth/calendar.events"] });
+  const fits = connection("grant_fits", { scopeConstraint: [GMAIL[0] as string] });
+  const all = ["grant_other", "grant_wide", "grant_calendar_too", "grant_fits"];
+
+  const used = setup({ rules: GOOGLE_RULES, connections: [[otherAccount, notNarrowed, tooWide, fits]], confirmed: all });
+  const page = used.browser();
+  await page.send(approveForm("approve"));
+  assert.equal((await page.send(comeBack())).headers.get("location"), TO_CLIENT);
+  assert.deepEqual(used.completed()?.props, { userId: "user_1", email: "ana@example.com", grantId: "grant_fits" });
+
+  const none = setup({ rules: GOOGLE_RULES, connections: [[otherAccount, notNarrowed, tooWide]], confirmed: all });
+  const visitor = none.browser();
+  await visitor.send(approveForm("approve"));
+  assert.equal((await visitor.send(comeBack())).headers.get("location"), "https://connect.example.com/session/1");
+});
+
+test("Google: a delegation Connect brings back without the server's narrowing is given up", async () => {
+  const { browser, argsOf, names } = setup({ rules: GOOGLE_RULES, connections: [[], [connection("grant_wide")]], confirmed: [] });
+  const page = browser();
+  await page.send(approveForm("approve"));
+  await page.send(comeBack());
+  const back = await page.send(connectedWith("grant_wide"));
+  assert.equal(back.status, 409);
+  assert.match(await back.text(), /not limited to what Alter Gmail MCP uses/);
+  assert.deepEqual(argsOf("revoke"), [["grant_wide"]]);
+  assert.ok(!names().includes("completeAuthorization"));
+});
+
+test("Google: a sign-in without an email is refused before any connection is looked up", async () => {
+  const { browser, names, pendingRecords } = setup({ rules: GOOGLE_RULES, user: { sub: "user_1" } });
+  const page = browser();
+  await page.send(approveForm("approve"));
+  const response = await page.send(comeBack());
+  assert.equal(response.status, 403);
+  assert.match(await response.text(), /did not include an email address/);
+  assert.ok(!names().includes("list") && !names().includes("completeAuthorization"));
+  assert.equal(pendingRecords().length, 0);
+});
+
+test("if a connection cannot be started, the person sees why and the sign-in ends", async () => {
+  const { browser, pendingRecords } = setup({ connections: [[]], confirmed: [], connectFails: new ConnectStartError("This server is not set up to connect accounts yet.") });
+  const page = browser();
+  await page.send(approveForm("approve"));
+  const response = await page.send(comeBack());
+  assert.equal(response.status, 502);
+  assert.match(await response.text(), /not set up to connect accounts yet/);
+  assert.equal(pendingRecords().length, 0);
+  assert.equal(page.bindingName(), undefined);
+});
+
+test("a return request without the binding cookie is refused and the code is never redeemed", async () => {
+  const { browser, names, pendingRecords } = setup();
+  const page = browser();
+  await page.send(approveForm("approve"));
+  const before = pendingRecords();
 
   const response = await browser().send(comeBack());
   assert.equal(response.status, 403);
@@ -359,7 +564,7 @@ test("a return request without the binding cookie is refused and the code is nev
   assert.match(body, /not started in this browser/);
   assert.ok(!body.includes("window.close"));
   assert.ok(!names().includes("redeem"), "the code is never redeemed");
-  assert.deepEqual([...kv.data.values()], before, "the pending sign-in is untouched");
+  assert.deepEqual(pendingRecords(), before, "the pending sign-in is untouched");
 
   // The browser that started it is not locked out by the stray request.
   assert.equal((await page.send(comeBack())).status, 302);
@@ -409,7 +614,7 @@ test("a replayed return request redeems nothing", async () => {
   assert.equal(count("completeAuthorization"), 1, "one token");
 });
 
-test("a return request repeated while the first is still finishing redeems nothing; a poll can finish it", async () => {
+test("a return request repeated while the first is still finishing redeems nothing", async () => {
   const { browser, count, kv } = setup();
   const page = browser();
   await page.send(approveForm("approve"));
@@ -419,12 +624,11 @@ test("a return request repeated while the first is still finishing redeems nothi
   assert.equal(response.status, 409);
   assert.match(await response.text(), /already completed/);
   assert.equal(count("redeem"), 0);
-  assert.equal((await page.send(wait())).status, 200);
-  assert.equal(count("completeAuthorization"), 1);
+  assert.equal(count("completeAuthorization"), 0);
 });
 
 test("an error return from the starting browser ends the flow; from any other browser it changes nothing", async () => {
-  const { browser, names, kv } = setup();
+  const { browser, names, kv, pendingRecords } = setup();
   const page = browser();
   await page.send(approveForm("approve"));
 
@@ -439,9 +643,9 @@ test("an error return from the starting browser ends the flow; from any other br
   assert.match(body, /failed or expired/);
   assert.ok(!body.includes("identity_mismatch"), "the error parameter is not echoed");
   assert.equal(page.bindingName(), undefined, "the flow is over");
-  assert.equal(kv.data.size, 0);
-  assert.equal((await page.send(wait())).status, 410);
-  assert.ok(!names().includes("redeem") && !names().includes("find") && !names().includes("completeAuthorization"));
+  assert.equal(pendingRecords().length, 0);
+  assert.equal((await page.send(comeBack())).status, 410);
+  assert.ok(!names().includes("redeem") && !names().includes("list") && !names().includes("completeAuthorization"));
 });
 
 test("an error return that also carries a code is still a failure, and a return with neither is too", async () => {
@@ -456,15 +660,15 @@ test("an error return that also carries a code is still a failure, and a return 
 });
 
 test("a code Alter refuses ends the flow without a token", async () => {
-  const { browser, count, names, kv } = setup();
+  const { browser, count, names, pendingRecords } = setup();
   const page = browser();
   await page.send(approveForm("approve"));
   const response = await page.send(comeBack({ code: "not-the-code" }));
   assert.equal(response.status, 400);
   assert.equal(count("redeem"), 1);
-  assert.equal((await page.send(wait())).status, 410);
+  assert.equal((await page.send(comeBack())).status, 410);
   assert.ok(!names().includes("completeAuthorization"));
-  assert.equal(kv.data.size, 0);
+  assert.equal(pendingRecords().length, 0);
 });
 
 test("a failed redeem racing a successful one does not undo it", async () => {
@@ -482,27 +686,33 @@ test("a failed redeem racing a successful one does not undo it", async () => {
   assert.ok(page.bindingName(), "nor clears the cookie the other request still needs");
 });
 
-test("a state that matches no pending sign-in is refused at the return address and at the poll", async () => {
+test("a state that matches no pending sign-in is refused at every address of the flow", async () => {
   const { browser, names } = setup();
   const page = browser();
   await page.send(approveForm("approve"));
-  for (const request of [comeBack({ code: CODE }, "nothing-stored"), new Request(`${RETURN_URL}?code=${CODE}`), new Request(RETURN_URL)]) {
+  for (const request of [
+    comeBack({ code: CODE }, "nothing-stored"),
+    new Request(`${RETURN_URL}?code=${CODE}`),
+    new Request(RETURN_URL),
+    connectedWith("grant_ana", "nothing-stored"),
+    new Request(CONNECTED_URL),
+    connectAgain("nothing-stored"),
+  ]) {
     const response = await page.send(request);
     assert.equal(response.status, 410);
     assert.match(await response.text(), /expired/);
   }
-  assert.ok(!names().includes("redeem"));
-  assert.equal((await setup().run(wait("nothing-stored"))).status, 410);
+  assert.ok(!names().includes("redeem") && !names().includes("list") && !names().includes("connect"));
   assert.equal((await setup().run(new Request(RETURN_URL, { method: "POST" }))).status, 404, "the return address answers GET only");
+  assert.equal((await setup().run(new Request(`${ORIGIN}/authorize/wait?state=${STATE}`))).status, 404, "there is no poll");
 });
 
 test("the attack: a sign-in link sent to someone else gives the sender nothing", async () => {
-  const { browser, names, count, kv } = setup();
-  // Mallory starts /authorize in her own browser and gets the sign-in page with the identity provider link.
+  const { browser, names, count, pendingRecords } = setup();
+  // Mallory starts /authorize in her own browser and gets the identity provider link.
   const mallory = browser();
   const started = await mallory.send(approveForm("approve"));
   assert.equal(started.headers.get("location"), "https://idp.example.com/authorize?x=1");
-  assert.equal((await mallory.send(wait())).status, 202);
 
   // She sends Ana the link. Ana signs in, and Alter redirects ANA'S browser to the return address
   // with the one-time code. Ana's browser never held Mallory's binding cookie.
@@ -512,43 +722,38 @@ test("the attack: a sign-in link sent to someone else gives the sender nothing",
   assert.match(await landed.text(), /not started in this browser.*nobody was given access/);
   assert.equal(count("redeem"), 0, "Ana's code is never redeemed");
 
-  // Mallory polls, as the old sign-in page did. Before the browser binding, the poll asked Alter and received Ana's token here.
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const polled = await mallory.send(wait());
-    assert.equal(polled.status, 202);
-    assert.deepEqual(await polled.json(), { status: "pending" });
-  }
   // Mallory holds the cookie but never saw the code, which went only to Ana's browser.
   assert.equal((await mallory.send(comeBack({ code: "a-guess" }))).status, 400);
-  assert.equal((await mallory.send(wait())).status, 410);
+  assert.equal((await mallory.send(comeBack())).status, 410);
 
-  assert.ok(!names().includes("find") && !names().includes("connect"), "no connection was looked up for anyone");
+  assert.ok(!names().includes("list") && !names().includes("connect"), "no connection was looked up for anyone");
   assert.equal(count("completeAuthorization"), 0, "no token was issued");
-  assert.equal(kv.data.size, 0);
+  assert.equal(pendingRecords().length, 0);
 });
 
 test("if the identity-provider token expires while connecting, the flow ends cleanly", async () => {
-  const { browser, names, kv } = setup({ found: [null, "throw"] });
+  const { browser, names, pendingRecords } = setup({ connections: [[], "throw"], confirmed: [] });
   const page = browser();
   await page.send(approveForm("approve"));
-  assert.equal((await page.send(comeBack())).status, 200, "shown Connect");
-  const response = await page.send(wait());
+  assert.equal((await page.send(comeBack())).status, 302, "sent to Connect");
+  const response = await page.send(connectedWith("grant_new"));
   assert.equal(response.status, 400);
-  assert.match(JSON.stringify(await response.json()), /expired before the connection finished/);
+  assert.match(await response.text(), /expired before the connection finished/);
   assert.ok(names().includes("finishUpstream"), "the state is consumed");
-  assert.equal(kv.data.size, 0);
+  assert.equal(pendingRecords().length, 0);
+  assert.equal(page.bindingName(), undefined);
 });
 
 test("someone not on the allowed list is refused before any connection is looked up", async () => {
-  const { browser, names, kv } = setup({ user: { sub: "user_2", email: "x@other.com" } });
+  const { browser, names, pendingRecords } = setup({ user: { sub: "user_2", email: "x@other.com" } });
   const page = browser();
   await page.send(approveForm("approve"));
   const response = await page.send(comeBack());
   assert.equal(response.status, 403);
   assert.match(await response.text(), /may not use this server/);
-  assert.ok(!names().includes("find") && !names().includes("completeAuthorization"));
+  assert.ok(!names().includes("list") && !names().includes("completeAuthorization"));
   assert.ok(names().includes("finishUpstream"), "the state is consumed");
-  assert.equal(kv.data.size, 0);
+  assert.equal(pendingRecords().length, 0);
   assert.equal(page.bindingName(), undefined);
 });
 
@@ -564,34 +769,100 @@ test("allowed users: ids, emails, a whole @domain, or *; an empty list refuses e
   assert.deepEqual([...parseAllowedUsers(" user_1, ,A@B.com ")], ["user_1", "a@b.com"]);
 });
 
-test("an API-key sign-in uses only a key the person delegated, never one the agent owns", () => {
-  const key = (grantId: string, createdAt: string, over: object = {}) =>
-    ({ grantKind: "managed_secret", accessVia: "ms_delegation", managedSecretSlug: "stripe", grantId, createdAt, ...over }) as never;
-  const shared = key("grant_shared", "2026-12-05T00:00:00Z", { accessVia: "ownership" });
-  const otherProvider = key("grant_other", "2026-12-05T00:00:00Z", { managedSecretSlug: "stripe-live" });
-  const oauth = key("grant_oauth", "2026-12-05T00:00:00Z", { grantKind: "oauth", accessVia: "oauth_delegation" });
-  assert.equal(newestDelegatedKey([shared, otherProvider, oauth], "stripe"), null, "asks the person to connect instead");
-  const older = key("grant_old", "2026-12-01T00:00:00Z");
-  const newer = key("grant_new", "2026-12-02T00:00:00Z");
-  assert.deepEqual(newestDelegatedKey([shared, older, newer, otherProvider], "stripe"), { grantId: "grant_new" });
+test("connections are only ones the person delegated, newest first: never one the agent owns", () => {
+  const grant = (grantId: string, createdAt: string, over: object = {}) =>
+    ({
+      grantKind: "managed_secret",
+      accessVia: "ms_delegation",
+      managedSecretSlug: "stripe",
+      grantId,
+      parentGrantId: `parent_${grantId}`,
+      accountIdentifier: null,
+      scopeConstraint: null,
+      createdAt,
+      ...over,
+    }) as never;
+  const shared = grant("grant_shared", "2026-12-05T00:00:00Z", { accessVia: "ownership" });
+  const otherProvider = grant("grant_other", "2026-12-05T00:00:00Z", { managedSecretSlug: "stripe-live" });
+  const oauth = grant("grant_oauth", "2026-12-05T00:00:00Z", { grantKind: "oauth", accessVia: "oauth_delegation", accountIdentifier: "ana@example.com", scopeConstraint: GMAIL });
+  const ownedOauth = grant("grant_owned", "2026-12-06T00:00:00Z", { grantKind: "oauth", accessVia: "ownership" });
+  assert.deepEqual(delegatedKeys([shared, otherProvider, oauth], "stripe"), [], "asks the person to connect instead");
+  const older = grant("grant_old", "2026-12-01T00:00:00Z");
+  const newer = grant("grant_new", "2026-12-02T00:00:00Z");
+  assert.deepEqual(
+    delegatedKeys([shared, older, newer, otherProvider], "stripe").map((key) => key.grantId),
+    ["grant_new", "grant_old"],
+  );
+  assert.deepEqual(delegatedConnections([shared, ownedOauth, oauth]), [
+    { grantId: "grant_oauth", parentGrantId: "parent_grant_oauth", account: "ana@example.com", scopeConstraint: GMAIL, createdAt: "2026-12-05T00:00:00Z" },
+  ]);
 });
 
-test("a poll from another browser, while connecting, is refused and changes nothing", async () => {
-  const { browser, names, count, kv } = setup({ found: [null, { grantId: "grant_ana" }] });
-  const page = browser();
-  await page.send(approveForm("approve"));
-  await page.send(comeBack());
-  const response = await browser().send(wait());
-  assert.equal(response.status, 403);
-  assert.match(JSON.stringify(await response.json()), /not started in this browser/);
-  assert.equal(count("find"), 1, "only the return address looked the connection up");
-  assert.ok(!names().includes("finishUpstream") && !names().includes("completeAuthorization"));
-  assert.equal((await loadPending(kv, STATE))?.stage, "connect", "the stranger could not end the sign-in");
-  assert.equal((await page.send(wait())).status, 200, "the starting browser still finishes");
+test("Alter access: Connect returns to the Worker, narrows the delegation to the server's scopes, and the agent gives up only its own access", async () => {
+  const sessions: unknown[] = [];
+  const revoked: string[] = [];
+  const listed: unknown[] = [];
+  const originals = {
+    me: Agent.prototype.me,
+    listGrants: Agent.prototype.listGrants,
+    revokeDelegation: Agent.prototype.revokeDelegation,
+    createConnectSession: App.prototype.createConnectSession,
+  };
+  Agent.prototype.me = async function () {
+    return { id: "agent_gmail" } as never;
+  } as typeof originals.me;
+  Agent.prototype.listGrants = async function (options: unknown) {
+    listed.push(options);
+    return {
+      grants: [
+        { grantKind: "oauth", accessVia: "oauth_delegation", grantId: "child_1", parentGrantId: "parent_1", accountIdentifier: "ana@example.com", scopeConstraint: GMAIL, createdAt: "2026-12-17T00:00:00Z" },
+        { grantKind: "oauth", accessVia: "ownership", grantId: "agent_own", parentGrantId: null, accountIdentifier: "ops@example.com", scopeConstraint: null, createdAt: "2026-12-18T00:00:00Z" },
+      ],
+    } as never;
+  } as typeof originals.listGrants;
+  Agent.prototype.revokeDelegation = async function (grantId: string) {
+    revoked.push(grantId);
+  } as typeof originals.revokeDelegation;
+  let refuse = false;
+  App.prototype.createConnectSession = async function (options: unknown) {
+    sessions.push(options);
+    if (refuse) throw Object.assign(new Error("Alter rejected the request"), { details: { error: "invalid_scope_constraint" } });
+    return { connectUrl: "https://connect.example.com/s" } as never;
+  } as typeof originals.createConnectSession;
+  const env = { ALTER_AGENT_API_KEY: `alter_key_${"x".repeat(40)}`, ALTER_SIGNIN_KEY: `alter_key_${"y".repeat(40)}` };
+  try {
+    const narrowed = alterAccess(env, "google", GMAIL);
+    assert.equal(await narrowed.connect("idp-token-ana", `${CONNECTED_URL}?state=s`), "https://connect.example.com/s");
+    assert.deepEqual(sessions[0], { allowedProviders: ["google"], agent: "agent_gmail", userToken: "idp-token-ana", returnUrl: `${CONNECTED_URL}?state=s`, scopeConstraint: GMAIL });
+
+    const [mine] = await narrowed.list("idp-token-ana");
+    assert.deepEqual(listed, [{ providerId: "google", status: "active", endUserToken: "idp-token-ana" }]);
+    assert.equal((await narrowed.list("idp-token-ana")).length, 1, "the agent's own grant is never a person's connection");
+    await narrowed.revoke(mine as Connection);
+    assert.deepEqual(revoked, ["parent_1"], "the agent's delegation on the person's grant, not the grant itself");
+    await assert.rejects(narrowed.list(""), /No identity-provider token/);
+
+    refuse = true;
+    await assert.rejects(narrowed.connect("idp-token-ana", CONNECTED_URL), (error: unknown) => {
+      assert.ok(error instanceof ConnectStartError);
+      assert.match(error.message, /add these scopes to the google provider in Alter: .*gmail\.readonly/);
+      return true;
+    });
+    await narrowed.close();
+
+    refuse = false;
+    const plain = alterAccess(env, "github");
+    await plain.connect("idp-token-ana", CONNECTED_URL);
+    assert.ok(!("scopeConstraint" in (sessions.at(-1) as object)), "no narrowing unless the server asks for it");
+    await plain.close();
+  } finally {
+    Object.assign(Agent.prototype, { me: originals.me, listGrants: originals.listGrants, revokeDelegation: originals.revokeDelegation });
+    App.prototype.createConnectSession = originals.createConnectSession;
+  }
 });
 
 test("the attack: knowing only `state` (and forging the library's cookie from it) reaches nothing at any stage", async () => {
-  const { browser, count, kv } = setup({ found: [null] });
+  const { browser, count, kv } = setup({ connections: [[]], confirmed: [] });
   const page = browser();
   await page.send(approveForm("approve"));
   // The library's own cookie is derived from `state`, so whoever learns `state` can forge it. The Worker's cannot be.
@@ -601,22 +872,21 @@ test("the attack: knowing only `state` (and forging the library's cookie from it
     return visitor;
   };
 
-  // Before the browser is back: the forger's poll and return request reach nothing.
-  assert.equal((await forger().send(wait())).status, 403);
+  // Before the browser is back: the forger's return request reaches nothing.
   assert.equal((await forger().send(comeBack())).status, 403);
+  assert.equal((await forger().send(connectAgain())).status, 403);
   assert.equal(count("redeem"), 0);
 
-  // The starting browser signs in and is offered Connect.
-  const offered = await page.send(comeBack());
-  assert.match(await offered.text(), /connect\.example\.com\/session\/1/);
+  // The starting browser signs in and is sent to Connect.
+  assert.equal((await page.send(comeBack())).headers.get("location"), "https://connect.example.com/session/1");
 
-  // While connecting, the forger sees no link at the poll or the return address, and cannot end the sign-in.
-  const late = await forger().send(wait());
-  assert.equal(late.status, 403);
-  assert.ok(!JSON.stringify(await late.json()).includes("connect.example.com"));
+  // While connecting, the forger gets no link, cannot start Connect, and cannot end the sign-in.
   const reload = await forger().send(comeBack());
   assert.equal(reload.status, 409);
   assert.ok(!(await reload.text()).includes("connect.example.com"));
+  assert.equal((await forger().send(connectAgain())).status, 403);
+  assert.equal((await forger().send(connectedBack({ alter_connect_error: "true" }))).status, 403);
+  assert.equal(count("connect"), 1);
   assert.equal(count("finishUpstream"), 0);
   assert.equal(count("completeAuthorization"), 0);
   assert.equal((await loadPending(kv, STATE))?.stage, "connect");
