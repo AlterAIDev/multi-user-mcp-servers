@@ -10,7 +10,8 @@
   "scripts": {
     "build": "pnpm -r run build",
     "typecheck": "pnpm -r run typecheck",
-    "test": "node scripts/check-shared.mjs && pnpm -r run test"
+    "test": "node scripts/check-shared.mjs && node --test scripts/check-hosted.test.mjs && pnpm -r run test",
+    "check:hosted": "node scripts/check-hosted.mjs"
   },
   "devDependencies": {
     "@types/node": "22.10.0",

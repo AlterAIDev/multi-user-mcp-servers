@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
+import { Agent } from "@alter-ai/alter-sdk";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+
+import { ApprovalNotFoundError, connectionThreadId, createAlterCaller, describeError } from "../src/alter.js";
 
 import {
   type Access,
@@ -223,16 +226,14 @@ test("deny redirects back to the client without starting a sign-in", async () =>
   assert.equal(calls.length, 0);
 });
 
-test("allow starts a redirect sign-in that returns to this Worker, binds it to this browser with a cookie, and shows the sign-in page", async () => {
+test("allow sends the browser straight to the identity provider, bound to this browser with a cookie, with no page of its own", async () => {
   const { run, calls, names, kv } = setup();
   const response = await run(approveForm("approve"));
-  assert.equal(response.status, 200);
-  const body = await response.text();
-  assert.match(body, /https:\/\/idp\.example\.com\/authorize\?x=1/);
-  assert.match(body, new RegExp(STATE));
-  assert.match(body, /<div id="connect" hidden>/);
-  assert.ok(!body.includes("alter-session-secret"), "the session token never reaches the page");
-  assert.match(response.headers.get("content-security-policy") ?? "", /script-src 'nonce-[0-9a-f]{32}'/);
+  assert.equal(response.status, 302);
+  assert.equal(response.headers.get("location"), "https://idp.example.com/authorize?x=1");
+  assert.equal(await response.text(), "");
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.equal(response.headers.get("referrer-policy"), "no-referrer");
   assert.deepEqual(names(), ["approveConsent", "beginUpstream", "start"]);
   assert.deepEqual(calls.find((call) => call.name === "start")?.args, [{ returnUrl: RETURN_URL, state: STATE }]);
 
@@ -242,8 +243,8 @@ test("allow starts a redirect sign-in that returns to this Worker, binds it to t
   const [, name = "", value = ""] = /^([^=]+)=([^;]+);/.exec(binding) ?? [];
   assert.match(name, BINDING_COOKIE);
   assert.match(value, /^[0-9a-f]{64}$/, "256 random bits");
-  assert.match(binding, /; Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=900$/);
-  assert.ok(!body.includes(value), "the binding value is not readable by the page");
+  assert.match(binding, /; Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=2700$/);
+  assert.ok(!(response.headers.get("location") ?? "").includes(value), "the binding value goes only into the cookie");
 
   const [key, stored] = [...kv.data.entries()][0] ?? [];
   assert.ok(stored && !stored.includes("alter-session-secret"), "KV holds only ciphertext");
@@ -278,52 +279,46 @@ test("the poll never asks Alter and never completes before the return address ha
   assert.equal(count("completeAuthorization"), 0);
 });
 
-test("the normal flow: the popup returns with a code, the Worker redeems it for the starting browser, and the poll finishes", async () => {
+test("the normal flow: the browser comes back with a code, the Worker redeems it for that browser and sends it straight to the client", async () => {
   const { browser, calls, names, count, completed, kv } = setup({ found: [{ grantId: "grant_ana" }] });
   const page = browser();
   await page.send(approveForm("approve"));
   assert.ok(page.bindingName(), "the browser holds the binding cookie");
-  assert.equal((await page.send(wait())).status, 202);
 
   const returned = await page.send(comeBack());
-  assert.equal(returned.status, 200);
-  const body = await returned.text();
-  assert.match(body, /<h1>Signed in<\/h1>/);
-  assert.match(body, /<script nonce="[0-9a-f]{32}">window\.close\(\);<\/script>/);
-  assert.ok(!body.includes("idp-token-ana") && !body.includes(CODE), "the page carries no credential");
-  assert.equal(returned.headers.get("referrer-policy"), "no-referrer");
+  assert.equal(returned.status, 302);
+  assert.equal(returned.headers.get("location"), "https://claude.ai/api/mcp/auth_callback?code=abc&state=client-state");
+  assert.equal(returned.headers.get("referrer-policy"), "no-referrer", "the return address's code is not passed on");
   assert.equal(returned.headers.get("cache-control"), "no-store");
   assert.deepEqual(calls.find((call) => call.name === "redeem")?.args, ["alter-session-secret", CODE]);
-  assert.equal(page.bindingName(), undefined, "the binding cookie is cleared once used");
-  assert.ok(![...kv.data.values()].some((value) => value.includes("idp-token-ana")), "the identity-provider token is stored encrypted");
-  assert.deepEqual(await loadPending(kv, STATE), { stage: "signedin", userToken: "idp-token-ana", user: ANA });
-  assert.ok(!names().includes("find"), "the return address only records who signed in");
-
-  const done = await page.send(wait());
-  assert.equal(done.status, 200);
-  assert.deepEqual(await done.json(), { redirectTo: "https://claude.ai/api/mcp/auth_callback?code=abc&state=client-state" });
   assert.deepEqual(calls.find((call) => call.name === "find")?.args, ["idp-token-ana"], "looked up with the person's own token");
   assert.ok(!names().includes("connect"));
   assert.equal(completed()?.userId, "user_1");
   assert.deepEqual(completed()?.props, { userId: "user_1", email: "ana@example.com", grantId: "grant_ana" });
   assert.equal(count("redeem"), 1);
   assert.equal(kv.data.size, 0, "the pending sign-in is gone");
+  assert.equal(page.bindingName(), undefined, "the binding cookie is cleared when the flow ends");
+  assert.ok(!page.jar.has("upstream"), "and so is the library's");
 });
 
-test("a first-time person is asked to connect their account, then gets a token for the new connection", async () => {
+test("a first-time person is shown Connect, then gets a token for the new connection", async () => {
   const { browser, calls, names, count, completed, kv } = setup({ found: [null, null, { grantId: "grant_new" }] });
   const page = browser();
   await page.send(approveForm("approve"));
-  await page.send(comeBack());
 
-  const first = await page.send(wait());
-  assert.equal(first.status, 202);
-  assert.deepEqual(await first.json(), { status: "connect", connectUrl: "https://connect.example.com/session/1" });
+  const returned = await page.send(comeBack());
+  assert.equal(returned.status, 200);
+  const body = await returned.text();
+  assert.match(body, /<h1>Connect your Gmail<\/h1>/);
+  assert.ok(body.includes(JSON.stringify("https://connect.example.com/session/1")), "the page opens the Connect link");
+  assert.ok(!body.includes("idp-token-ana") && !body.includes(CODE) && !body.includes("alter-session-secret"), "the page carries no credential");
+  assert.match(returned.headers.get("content-security-policy") ?? "", /script-src 'nonce-[0-9a-f]{32}'; connect-src 'self'/);
+  assert.equal(returned.headers.get("referrer-policy"), "no-referrer");
   assert.deepEqual(calls.find((call) => call.name === "connect")?.args, ["idp-token-ana"]);
-  assert.ok(!names().includes("finishUpstream"), "the state is kept for the next poll");
-  const stored = [...kv.data.values()][0] ?? "";
-  assert.ok(!stored.includes("idp-token-ana"), "the identity-provider token is stored encrypted");
+  assert.ok(!names().includes("finishUpstream"), "the state is kept for the poll");
+  assert.ok(![...kv.data.values()].some((value) => value.includes("idp-token-ana")), "the identity-provider token is stored encrypted");
   assert.equal((await loadPending(kv, STATE))?.stage, "connect");
+  assert.ok(page.bindingName(), "the binding cookie stays: every poll needs it");
 
   const second = await page.send(wait());
   assert.equal(second.status, 202, "still connecting");
@@ -331,8 +326,25 @@ test("a first-time person is asked to connect their account, then gets a token f
 
   const third = await page.send(wait());
   assert.equal(third.status, 200);
+  assert.deepEqual(await third.json(), { redirectTo: "https://claude.ai/api/mcp/auth_callback?code=abc&state=client-state" });
   assert.deepEqual(completed()?.props, { userId: "user_1", email: "ana@example.com", grantId: "grant_new" });
   assert.equal(kv.data.size, 0);
+  assert.equal(page.bindingName(), undefined);
+});
+
+test("reloading the Connect page shows it again without redeeming twice; another browser gets nothing", async () => {
+  const { browser, count } = setup({ found: [null] });
+  const page = browser();
+  await page.send(approveForm("approve"));
+  assert.equal((await page.send(comeBack())).status, 200);
+  const again = await page.send(comeBack());
+  assert.equal(again.status, 200);
+  assert.match(await again.text(), /Connect your Gmail/);
+  const stranger = await browser().send(comeBack());
+  assert.equal(stranger.status, 409);
+  assert.ok(!(await stranger.text()).includes("connect.example.com"));
+  assert.equal(count("redeem"), 1);
+  assert.equal(count("connect"), 1);
 });
 
 test("a return request without the binding cookie is refused and the code is never redeemed", async () => {
@@ -350,8 +362,7 @@ test("a return request without the binding cookie is refused and the code is nev
   assert.deepEqual([...kv.data.values()], before, "the pending sign-in is untouched");
 
   // The browser that started it is not locked out by the stray request.
-  assert.equal((await page.send(comeBack())).status, 200);
-  assert.equal((await page.send(wait())).status, 200);
+  assert.equal((await page.send(comeBack())).status, 302);
 });
 
 test("a return request with the wrong binding cookie is refused and the code is never redeemed", async () => {
@@ -378,29 +389,38 @@ test("a return request with the wrong binding cookie is refused and the code is 
   assert.equal((await loadPending(kv, STATE))?.stage, "signin");
 });
 
-test("a replayed return request redeems nothing and does not disturb the sign-in", async () => {
-  const { browser, count, completed, kv } = setup();
+test("a replayed return request redeems nothing", async () => {
+  const { browser, count, completed } = setup();
   const page = browser();
   await page.send(approveForm("approve"));
   const cookies = new Map(page.jar);
-  assert.equal((await page.send(comeBack())).status, 200);
+  assert.equal((await page.send(comeBack())).status, 302);
+  assert.equal(completed()?.userId, "user_1");
 
-  // Replayed by the same browser (a reload), by one that kept the old cookie, and by a stranger.
+  // Replayed by the same browser (a reload or Back), by one that kept the old cookies, and by a stranger.
   const replays = [page, browser(), browser()];
   for (const [name, value] of cookies) replays[1]?.jar.set(name, value);
   for (const replay of replays) {
     const response = await replay.send(comeBack());
-    assert.equal(response.status, 409);
-    assert.match(await response.text(), /already completed/);
+    assert.equal(response.status, 410);
+    assert.match(await response.text(), /expired/);
   }
   assert.equal(count("redeem"), 1, "the code was redeemed once");
-  assert.equal((await loadPending(kv, STATE))?.stage, "signedin");
+  assert.equal(count("completeAuthorization"), 1, "one token");
+});
 
+test("a return request repeated while the first is still finishing redeems nothing; a poll can finish it", async () => {
+  const { browser, count, kv } = setup();
+  const page = browser();
+  await page.send(approveForm("approve"));
+  const { bindingHash } = (await loadPending(kv, STATE)) as { bindingHash: string };
+  await savePending(kv, STATE, { stage: "signedin", userToken: "idp-token-ana", user: ANA, bindingHash });
+  const response = await page.send(comeBack());
+  assert.equal(response.status, 409);
+  assert.match(await response.text(), /already completed/);
+  assert.equal(count("redeem"), 0);
   assert.equal((await page.send(wait())).status, 200);
-  assert.equal(completed()?.userId, "user_1");
-  // And once the flow is over, the same request finds nothing.
-  assert.equal((await page.send(comeBack())).status, 410);
-  assert.equal(count("redeem"), 1);
+  assert.equal(count("completeAuthorization"), 1);
 });
 
 test("an error return from the starting browser ends the flow; from any other browser it changes nothing", async () => {
@@ -411,19 +431,16 @@ test("an error return from the starting browser ends the flow; from any other br
   const stranger = await browser().send(comeBack({ error: "user_denied" }));
   assert.equal(stranger.status, 403);
   assert.equal((await loadPending(kv, STATE))?.stage, "signin", "someone else cannot cancel the sign-in");
-  assert.equal((await page.send(wait())).status, 202);
 
   const response = await page.send(comeBack({ error: "identity_mismatch<script>" }));
   assert.equal(response.status, 400);
   const body = await response.text();
   assert.match(body, /<h1>Sign-in failed<\/h1>/);
+  assert.match(body, /failed or expired/);
   assert.ok(!body.includes("identity_mismatch"), "the error parameter is not echoed");
-  assert.equal(page.bindingName(), undefined);
-
-  const polled = await page.send(wait());
-  assert.equal(polled.status, 400);
-  assert.match(JSON.stringify(await polled.json()), /failed or expired/);
+  assert.equal(page.bindingName(), undefined, "the flow is over");
   assert.equal(kv.data.size, 0);
+  assert.equal((await page.send(wait())).status, 410);
   assert.ok(!names().includes("redeem") && !names().includes("find") && !names().includes("completeAuthorization"));
 });
 
@@ -434,7 +451,7 @@ test("an error return that also carries a code is still a failure, and a return 
     await page.send(approveForm("approve"));
     assert.equal((await page.send(comeBack(params))).status, 400);
     assert.ok(!names().includes("redeem"));
-    assert.equal((await loadPending(kv, STATE))?.stage, "failed");
+    assert.equal(await loadPending(kv, STATE), null);
   }
 });
 
@@ -445,7 +462,7 @@ test("a code Alter refuses ends the flow without a token", async () => {
   const response = await page.send(comeBack({ code: "not-the-code" }));
   assert.equal(response.status, 400);
   assert.equal(count("redeem"), 1);
-  assert.equal((await page.send(wait())).status, 400);
+  assert.equal((await page.send(wait())).status, 410);
   assert.ok(!names().includes("completeAuthorization"));
   assert.equal(kv.data.size, 0);
 });
@@ -453,12 +470,16 @@ test("a code Alter refuses ends the flow without a token", async () => {
 test("a failed redeem racing a successful one does not undo it", async () => {
   const state = setup({
     // Another request from the same browser finishes first; this one's code then fails.
-    duringRedeem: async () => savePending(state.kv, STATE, { stage: "signedin", userToken: "idp-token-ana", user: ANA }),
+    duringRedeem: async () => {
+      const { bindingHash } = (await loadPending(state.kv, STATE)) as { bindingHash: string };
+      await savePending(state.kv, STATE, { stage: "signedin", userToken: "idp-token-ana", user: ANA, bindingHash });
+    },
   });
   const page = state.browser();
   await page.send(approveForm("approve"));
   assert.equal((await page.send(comeBack({ code: "not-the-code" }))).status, 400);
   assert.equal((await loadPending(state.kv, STATE))?.stage, "signedin");
+  assert.ok(page.bindingName(), "nor clears the cookie the other request still needs");
 });
 
 test("a state that matches no pending sign-in is refused at the return address and at the poll", async () => {
@@ -480,7 +501,7 @@ test("the attack: a sign-in link sent to someone else gives the sender nothing",
   // Mallory starts /authorize in her own browser and gets the sign-in page with the identity provider link.
   const mallory = browser();
   const started = await mallory.send(approveForm("approve"));
-  assert.match(await started.text(), /https:\/\/idp\.example\.com\/authorize\?x=1/);
+  assert.equal(started.headers.get("location"), "https://idp.example.com/authorize?x=1");
   assert.equal((await mallory.send(wait())).status, 202);
 
   // She sends Ana the link. Ana signs in, and Alter redirects ANA'S browser to the return address
@@ -491,7 +512,7 @@ test("the attack: a sign-in link sent to someone else gives the sender nothing",
   assert.match(await landed.text(), /not started in this browser.*nobody was given access/);
   assert.equal(count("redeem"), 0, "Ana's code is never redeemed");
 
-  // Mallory's page keeps polling. Before this fix the poll asked Alter and received Ana's token here.
+  // Mallory polls, as the old sign-in page did. Before the browser binding, the poll asked Alter and received Ana's token here.
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const polled = await mallory.send(wait());
     assert.equal(polled.status, 202);
@@ -499,7 +520,7 @@ test("the attack: a sign-in link sent to someone else gives the sender nothing",
   }
   // Mallory holds the cookie but never saw the code, which went only to Ana's browser.
   assert.equal((await mallory.send(comeBack({ code: "a-guess" }))).status, 400);
-  assert.equal((await mallory.send(wait())).status, 400);
+  assert.equal((await mallory.send(wait())).status, 410);
 
   assert.ok(!names().includes("find") && !names().includes("connect"), "no connection was looked up for anyone");
   assert.equal(count("completeAuthorization"), 0, "no token was issued");
@@ -510,8 +531,7 @@ test("if the identity-provider token expires while connecting, the flow ends cle
   const { browser, names, kv } = setup({ found: [null, "throw"] });
   const page = browser();
   await page.send(approveForm("approve"));
-  await page.send(comeBack());
-  assert.equal((await page.send(wait())).status, 202);
+  assert.equal((await page.send(comeBack())).status, 200, "shown Connect");
   const response = await page.send(wait());
   assert.equal(response.status, 400);
   assert.match(JSON.stringify(await response.json()), /expired before the connection finished/);
@@ -523,12 +543,13 @@ test("someone not on the allowed list is refused before any connection is looked
   const { browser, names, kv } = setup({ user: { sub: "user_2", email: "x@other.com" } });
   const page = browser();
   await page.send(approveForm("approve"));
-  assert.equal((await page.send(comeBack())).status, 200, "the return address only records who signed in");
-  const response = await page.send(wait());
+  const response = await page.send(comeBack());
   assert.equal(response.status, 403);
+  assert.match(await response.text(), /may not use this server/);
   assert.ok(!names().includes("find") && !names().includes("completeAuthorization"));
   assert.ok(names().includes("finishUpstream"), "the state is consumed");
   assert.equal(kv.data.size, 0);
+  assert.equal(page.bindingName(), undefined);
 });
 
 test("allowed users: ids, emails, a whole @domain, or *; an empty list refuses everyone", () => {
@@ -555,15 +576,50 @@ test("an API-key sign-in uses only a key the person delegated, never one the age
   assert.deepEqual(newestDelegatedKey([shared, older, newer, otherProvider], "stripe"), { grantId: "grant_new" });
 });
 
-test("a poll from another browser, after the sign-in is stored, is refused by the state binding", async () => {
-  const { browser, names } = setup();
+test("a poll from another browser, while connecting, is refused and changes nothing", async () => {
+  const { browser, names, count, kv } = setup({ found: [null, { grantId: "grant_ana" }] });
   const page = browser();
   await page.send(approveForm("approve"));
   await page.send(comeBack());
   const response = await browser().send(wait());
-  assert.equal(response.status, 400);
+  assert.equal(response.status, 403);
   assert.match(JSON.stringify(await response.json()), /not started in this browser/);
-  assert.ok(!names().includes("completeAuthorization"));
+  assert.equal(count("find"), 1, "only the return address looked the connection up");
+  assert.ok(!names().includes("finishUpstream") && !names().includes("completeAuthorization"));
+  assert.equal((await loadPending(kv, STATE))?.stage, "connect", "the stranger could not end the sign-in");
+  assert.equal((await page.send(wait())).status, 200, "the starting browser still finishes");
+});
+
+test("the attack: knowing only `state` (and forging the library's cookie from it) reaches nothing at any stage", async () => {
+  const { browser, count, kv } = setup({ found: [null] });
+  const page = browser();
+  await page.send(approveForm("approve"));
+  // The library's own cookie is derived from `state`, so whoever learns `state` can forge it. The Worker's cannot be.
+  const forger = () => {
+    const visitor = browser();
+    visitor.jar.set("upstream", "1");
+    return visitor;
+  };
+
+  // Before the browser is back: the forger's poll and return request reach nothing.
+  assert.equal((await forger().send(wait())).status, 403);
+  assert.equal((await forger().send(comeBack())).status, 403);
+  assert.equal(count("redeem"), 0);
+
+  // The starting browser signs in and is offered Connect.
+  const offered = await page.send(comeBack());
+  assert.match(await offered.text(), /connect\.example\.com\/session\/1/);
+
+  // While connecting, the forger sees no link at the poll or the return address, and cannot end the sign-in.
+  const late = await forger().send(wait());
+  assert.equal(late.status, 403);
+  assert.ok(!JSON.stringify(await late.json()).includes("connect.example.com"));
+  const reload = await forger().send(comeBack());
+  assert.equal(reload.status, 409);
+  assert.ok(!(await reload.text()).includes("connect.example.com"));
+  assert.equal(count("finishUpstream"), 0);
+  assert.equal(count("completeAuthorization"), 0);
+  assert.equal((await loadPending(kv, STATE))?.stage, "connect");
 });
 
 function server() {
@@ -618,6 +674,11 @@ test("tools run through the connection pinned to the token; a token without one 
   assert.equal(stale.status, 401);
   assert.match(stale.headers.get("www-authenticate") ?? "", /invalid_token.*resource_metadata="https:\/\/mcp\.example\.com\/\.well-known\/oauth-protected-resource\/mcp"/);
   assert.deepEqual(used, ["grant_ana"], "no server was built for the stale token");
+  for (const blank of ["", "   ", 42]) {
+    const refused = await options.apiHandler.fetch(rpc({ jsonrpc: "2.0", id: 4, method: "tools/list" }), {}, { props: { userId: "user_1", grantId: blank } });
+    assert.equal(refused.status, 401, "a blank connection never falls back to any connection of the provider");
+  }
+  assert.deepEqual(used, ["grant_ana"]);
 
   assert.equal(options.apiRoute, "/mcp");
   assert.equal(options.authorizeEndpoint, "/authorize");
@@ -671,4 +732,45 @@ test("the provider is built once per origin the Worker is reached at", async () 
   await worker.fetch(new Request(`${ORIGIN}/b`), env, {});
   await worker.fetch(new Request("https://other.example.com/a"), env, {});
   assert.deepEqual(built, [`${ORIGIN}/mcp`, "https://other.example.com/mcp"]);
+});
+
+test("check_approval reports only approvals held through this connection: one agent key serves everyone", async () => {
+  const anaId = "6f1c2d3e-4b5a-4c6d-8e9f-0a1b2c3d4e5f";
+  const bobId = "7a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+  const anaTag = await connectionThreadId({ grantId: "grant_ana" });
+  const bobTag = await connectionThreadId({ grantId: "grant_bob" });
+  assert.notEqual(anaTag, bobTag);
+  assert.ok(!anaTag.includes("grant_ana"), "the tag does not reveal the connection id");
+
+  // A fake Alter: each approval remembers the thread id its held request was sent with.
+  const held = new Map([[anaId, anaTag], [bobId, bobTag], ["8b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e", undefined]]);
+  const asked: string[] = [];
+  const original = Agent.prototype.getApprovalStatus;
+  Agent.prototype.getApprovalStatus = async function (approvalId: string) {
+    asked.push(approvalId);
+    const tag = held.get(approvalId);
+    return {
+      status: "executed",
+      decidedAt: new Date("2026-12-17T00:00:00Z"),
+      executedAt: new Date("2026-12-17T00:00:01Z"),
+      decisionReason: "looks fine",
+      executionError: null,
+      context: tag ? { thread_id: tag } : null,
+    } as never;
+  } as typeof original;
+  try {
+    const ana = createAlterCaller({ apiKey: `alter_key_${"x".repeat(40)}`, grantId: "grant_ana" }, "google", "gmail-mcp");
+    assert.equal((await ana.approvalStatus(anaId)).status, "executed", "her own approval");
+    await assert.rejects(ana.approvalStatus(bobId), ApprovalNotFoundError, "Bob's approval, even with its real id");
+    await assert.rejects(ana.approvalStatus("8b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e"), ApprovalNotFoundError, "an untagged approval");
+    const before = asked.length;
+    for (const malformed of ["", "x", `${anaId}?wait=25`, `${anaId}/../x`, "../approvals"]) {
+      await assert.rejects(ana.approvalStatus(malformed), ApprovalNotFoundError, `malformed: ${malformed}`);
+    }
+    assert.equal(asked.length, before, "a malformed id never reaches Alter");
+    assert.equal(describeError(new ApprovalNotFoundError(), "Gmail"), "No approval with that id was found for this account.");
+    await ana.close();
+  } finally {
+    Agent.prototype.getApprovalStatus = original;
+  }
 });

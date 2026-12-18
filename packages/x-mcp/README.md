@@ -39,7 +39,7 @@ X bills API calls from prepaid credits you buy in the X Developer Console. At th
 
 You need an Alter account and the [`alter` CLI](https://docs.alterauth.com/reference/cli), version 0.10 or later. Replace `<app-id>` and `<agent-id>` below. Every step can also be done in the [Alter portal](https://portal.alterauth.com).
 
-**1. An Alter app with an identity provider** (Auth0, Clerk, Okta, WorkOS, Entra ID, or another OIDC provider), so you can delegate your X account to an agent. See [identity providers](https://docs.alterauth.com/admin/identity-provider) or the [5-minute Auth0 / Okta quickstart](https://github.com/AlterAIDev/multi-user-mcp-servers/blob/main/docs/idp-quickstart.md).
+**1. An Alter app with an identity provider** (Alter Accounts, Auth0, Clerk, Okta, WorkOS, Entra ID, or another OIDC provider), so you can delegate your X account to an agent. See [identity providers](https://docs.alterauth.com/admin/identity-provider) or the [identity provider quickstart](https://github.com/AlterAIDev/multi-user-mcp-servers/blob/main/docs/idp-quickstart.md).
 
 **2. X as a provider.** In the [X developer portal](https://developer.x.com/en/portal/dashboard), create an app, turn on OAuth 2.0 as a **Web App**, add Alter's callback URL, and copy the client ID and secret. Add X (provider `twitter`) to your Alter app with the scopes `tweet.read`, `tweet.write`, `users.read`, `like.write`, `media.write` and `offline.access`. See [X provider setup](https://docs.alterauth.com/reference/oauth-providers/twitter).
 
@@ -93,13 +93,13 @@ Until the first npm release, build from source (`pnpm install && pnpm build` at 
 
 ## Host on Cloudflare (remote, multi-user MCP)
 
-Run the server as a Cloudflare Worker so claude.ai, Claude Code and other clients connect to it over HTTPS, and scheduled agents can use it while your computer is off. Hosted, the server is **multi-user**: everyone in your organization signs in with the identity provider already configured on your Alter app (Clerk, Auth0, Okta, WorkOS or another OIDC provider), and each person's requests go through **their own X account**, under the policies set in Alter, recorded as them. The Worker holds no identity-provider secret and no X account credential.
+Run the server as a Cloudflare Worker so claude.ai, Claude Code and other clients connect to it over HTTPS, and scheduled agents can use it while your computer is off. Hosted, the server is **multi-user**: everyone in your organization signs in with the identity provider already configured on your Alter app (Alter Accounts, Clerk, Auth0, Okta, WorkOS or another OIDC provider), and each person's requests go through **their own X account**, under the policies set in Alter, recorded as them. The Worker holds no identity-provider secret and no X account credential.
 
 What happens when someone connects a client:
 
 1. The client registers itself and opens the Worker's consent page, which names the client and where its access will go.
-2. They choose **Allow and sign in**. A window opens with your app's sign-in page, through Alter. When they have signed in, Alter sends that window back to the Worker with a one-time code, and the Worker accepts it only in the browser that started the sign-in.
-3. The Worker checks they are on `ALLOWED_USERS`, then asks Alter, with their identity-provider token, for their own X account connection delegated to this server's agent. If they have none yet, the page offers **Connect X account**: they connect it once through Alter Connect, delegated to the agent.
+2. They choose **Allow and sign in**. The same tab goes straight to your app's sign-in page, through Alter. When they have signed in, Alter sends the browser back to the Worker with a one-time code, the Worker accepts it only in the browser that started the sign-in, and they land back in their client.
+3. The Worker checks they are on `ALLOWED_USERS`, then asks Alter, with their identity-provider token, for their own X account connection delegated to this server's agent. If they have none yet, they see one more page, **Connect X account**: they connect it once through Alter Connect, delegated to the agent.
 4. The client gets a token for this server bound to that one connection. Every tool call uses it, so nobody can reach another person's X account. Tokens are stored hashed in Workers KV.
 
 This is the MCP standard's authorization flow, so it works the same in any MCP client that supports remote servers, not only Claude. [How sign-in works](https://github.com/AlterAIDev/multi-user-mcp-servers#how-sign-in-works-on-a-hosted-server) shows each step and what the client, the server, Alter and your identity provider each see: the client never sees your password, your identity-provider token or the provider credential.
@@ -124,13 +124,13 @@ npx wrangler secret put ALLOWED_USERS
 
 `ALLOWED_USERS` is a comma-separated list of identity-provider user ids, emails, whole email domains (`@example.com`), or `*` for anyone your identity provider signs in. Prefer user ids, or a domain your provider verifies, when people can sign up with an email they have not verified. `ALTER_ACCOUNT` and `ALTER_GRANT_ID` do not apply, since each person's connection is chosen at sign-in.
 
-**3. Register the Worker's sign-in return URL** on the Alter app. In the Alter dashboard, open the app's sign-in settings and add this exact address to its return URLs (the Worker's address followed by `/authorize/return`; use your own domain instead if the Worker is served from one):
+**3. Register the Worker's sign-in return URL** on the Alter app. In the Alter dashboard, open the app's **Identity Provider** page, then **Manage provider**, and in the **Sign-in protection** card add this exact address under **Return URLs** and save (the Worker's address followed by `/authorize/return`; use your own domain instead if the Worker is served from one):
 
 ```
 https://alter-x-mcp.<your-subdomain>.workers.dev/authorize/return
 ```
 
-Until it is registered, Alter refuses to start a sign-in and the page says so.
+Until it is registered, Alter refuses to start a sign-in and the page says so. In the same card, turn on **Require sign-in protection**. The [hosted deployment checklist](https://github.com/AlterAIDev/multi-user-mcp-servers/blob/main/docs/deploy-hosted.md) covers every step, and `pnpm check:hosted` confirms each server can start a sign-in.
 
 **4. Connect a client** to `https://alter-x-mcp.<your-subdomain>.workers.dev/mcp` and sign in when asked:
 
@@ -140,7 +140,7 @@ Until it is registered, Alter refuses to start a sign-in and the page says so.
 
 If someone reconnects their X account in Alter later, their client's next call is refused until they sign in again, which picks up the new connection.
 
-A sign-in finishes only in the browser that started it: the Worker redeems Alter's one-time code only for the browser holding the cookie it set with the sign-in page, so a sign-in link sent to someone else gives the sender nothing. Still start sign-ins only from your MCP client, and never complete a sign-in or connect link someone sends you.
+A sign-in finishes only in the browser that started it: the Worker redeems Alter's one-time code only for the browser holding the cookie it set when they chose **Allow and sign in**, so a sign-in link sent to someone else gives the sender nothing. Still start sign-ins only from your MCP client, and never complete a sign-in or connect link someone sends you.
 
 To approve held requests from Slack instead of the Wallet, add [`slack-approvals`](../slack-approvals).
 
@@ -162,7 +162,7 @@ To approve held requests from Slack instead of the Wallet, add [`slack-approvals
 
 ## Enterprise / Company IdP
 
-This server works with any OIDC IdP (Okta, Microsoft Entra ID, Auth0, WorkOS, Clerk). For company-wide policy, audit to SIEM, and on-prem vault → [Alter](https://alterauth.com?utm_source=github&utm_medium=readme&utm_campaign=multi-user-mcp-servers). Want help connecting your company IdP? [Book a 20-minute architecture review](https://alterauth.com?utm_source=github&utm_medium=readme&utm_campaign=multi-user-mcp-servers) or email [founders@alterauth.com](mailto:founders@alterauth.com).
+This server works with Alter Accounts or any OIDC IdP (Okta, Microsoft Entra ID, Auth0, WorkOS, Clerk). For company-wide policy, audit to SIEM, and on-prem vault → [Alter](https://alterauth.com?utm_source=github&utm_medium=readme&utm_campaign=multi-user-mcp-servers). Want help connecting your company IdP? [Book a 20-minute architecture review](https://alterauth.com?utm_source=github&utm_medium=readme&utm_campaign=multi-user-mcp-servers) or email [founders@alterauth.com](mailto:founders@alterauth.com).
 
 ## License
 

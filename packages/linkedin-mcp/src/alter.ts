@@ -90,6 +90,31 @@ export interface AlterCaller {
   approvalStatus(approvalId: string): Promise<ApprovalOutcome>;
 }
 
+/**
+ * An approval id that is malformed, unknown, or was created through another
+ * connection. The three are reported the same way, so ids cannot be probed.
+ */
+export class ApprovalNotFoundError extends Error {
+  override name = "ApprovalNotFoundError";
+  constructor() {
+    super("No approval with that id was found for this account.");
+  }
+}
+
+const APPROVAL_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The thread id every request is tagged with: a hash of the one connection this
+ * caller acts through. Hosted, one agent key serves everyone, so Alter alone
+ * cannot tell whose approval an id names; it stores this tag with a held
+ * request and returns it when the request's status is read, and
+ * `approvalStatus` refuses an approval whose tag is not this connection's.
+ */
+export async function connectionThreadId(grant: { grantId: string } | { provider: string; account?: string }): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`mcp-connection:${JSON.stringify(grant)}`));
+  return `mcp-${Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
+
 export function createAlterCaller(
   config: Config,
   provider: string,
@@ -99,10 +124,11 @@ export function createAlterCaller(
   const grant = config.grantId
     ? { grantId: config.grantId }
     : { provider, ...(config.account ? { account: config.account } : {}) };
+  const threadId = connectionThreadId(grant);
 
   return {
     async proxy(args) {
-      const context = { tool: args.tool, framework: "mcp", server: serverName };
+      const context = { tool: args.tool, framework: "mcp", server: serverName, thread_id: await threadId };
       const result = args.operation
         ? await agent.integrations.execute({
             integration: args.operation.integration,
@@ -142,7 +168,10 @@ export function createAlterCaller(
     },
 
     async approvalStatus(approvalId) {
+      if (!APPROVAL_ID.test(approvalId)) throw new ApprovalNotFoundError();
       const status = await agent.getApprovalStatus(approvalId);
+      // Held through another person's connection (or before requests were tagged).
+      if (status.context?.thread_id !== (await threadId)) throw new ApprovalNotFoundError();
       return {
         status: status.status,
         decidedAt: status.decidedAt ? status.decidedAt.toISOString() : null,
@@ -191,7 +220,7 @@ export function describeError(error: unknown, providerName: string): string {
   if (is(error, RateLimitError) || is(error, QuotaExceededError)) {
     return "Alter's rate limit or quota was reached. Wait and try again.";
   }
-  if (error instanceof ConfigError) {
+  if (error instanceof ConfigError || error instanceof ApprovalNotFoundError) {
     return error.message;
   }
   if (is(error, AlterSDKError)) {
