@@ -1,0 +1,108 @@
+# Hosted deployment checklist
+
+Every step to run the servers in this repository as hosted, multi-user Cloudflare Workers behind one Alter app, in order. Each server's README has the server-specific parts (its agent's scopes, the provider to configure); this page ties them together and covers the app-wide settings that are easy to miss.
+
+The steps that are easy to skip are 4 and 5. A server whose return URL is not registered deploys, answers every health check, and still turns away every sign-in with "This server is not set up for sign-in yet". Step 7 catches it.
+
+## 1. An identity provider on the Alter app
+
+People sign in to every hosted server through the app's identity provider.
+
+- **No provider yet, or a public server:** use **Alter Accounts** with **Google**: a few clicks in the portal, and anyone (or only invited people, or listed domains) signs in with Google. See [Option A of the quickstart](idp-quickstart.md#option-a-alter-accounts-about-2-minutes).
+- **Your company already has one** (Okta, Entra ID, Auth0, WorkOS, Clerk): connect it. See [the quickstart](idp-quickstart.md) and Alter's [identity provider docs](https://docs.alterauth.com/admin/identity-provider).
+
+## 2. Each server's provider and agent
+
+Follow **Set up** in each server's README: configure the server's provider on the app (an OAuth provider, or a managed secret for API-key services such as Stripe), and create the server's agent with the scopes listed there. Keep each agent's key for step 3. One agent per server.
+
+For servers that act through each person's OAuth connection, a rule that requires approval and names no approvers goes to the account's owner, who decides in their Alter Wallet. Leave approvers off agent and provider rules so each person approves only their own actions.
+
+## 3. Deploy each Worker and set its secrets
+
+One app key serves every server's sign-in and Connect links. Mint it once:
+
+```bash
+alter keys mint --app <app-id> --name mcp-hosted \
+  --scopes idp_users:read,idp_users:write,connect:initiate,grants:write --output json | jq -r '.plain_key'
+```
+
+Then, from each `packages/<server>`:
+
+```bash
+npx wrangler deploy                          # the first deploy creates the Worker's KV namespace
+npx wrangler secret put ALTER_AGENT_API_KEY  # this server's agent key (step 2)
+npx wrangler secret put ALTER_SIGNIN_KEY     # the app key above
+npx wrangler secret put ALLOWED_USERS        # see step 6
+```
+
+To keep a key off your screen and out of your shell history, pipe it straight in, e.g. `... | jq -r '.plain_key' | npx wrangler secret put ALTER_SIGNIN_KEY`. Server-specific secrets are in its README (for example Stripe's `ALTER_KEY_PROVIDER`).
+
+## 4. Register every server's return URL
+
+After signing in, Alter sends the browser back to the server's `/authorize/return`, and only to addresses registered on the app. In the [Alter portal](https://portal.alterauth.com): your app → **Identity Provider** → **Manage provider** → **Sign-in protection** card → **Return URLs**. Add one per server, then **Save return URLs**:
+
+```
+https://alter-apollo-mcp.<your-subdomain>.workers.dev/authorize/return
+https://alter-github-mcp.<your-subdomain>.workers.dev/authorize/return
+https://alter-gmail-mcp.<your-subdomain>.workers.dev/authorize/return
+https://alter-google-calendar-mcp.<your-subdomain>.workers.dev/authorize/return
+https://alter-google-drive-mcp.<your-subdomain>.workers.dev/authorize/return
+https://alter-hubspot-mcp.<your-subdomain>.workers.dev/authorize/return
+https://alter-jira-mcp.<your-subdomain>.workers.dev/authorize/return
+https://alter-linear-mcp.<your-subdomain>.workers.dev/authorize/return
+https://alter-linkedin-mcp.<your-subdomain>.workers.dev/authorize/return
+https://alter-notion-mcp.<your-subdomain>.workers.dev/authorize/return
+https://alter-slack-mcp.<your-subdomain>.workers.dev/authorize/return
+https://alter-stripe-mcp.<your-subdomain>.workers.dev/authorize/return
+https://alter-x-mcp.<your-subdomain>.workers.dev/authorize/return
+```
+
+- They are compared exactly: no trailing slash. A Worker served from your own domain registers that domain's address instead.
+- An app holds at most 20, so one app fits all thirteen with room for a few custom domains.
+- These belong to the app, not the identity provider: they apply with Alter Accounts and with any provider you bring. Only the dashboard can change them, and only an organization admin.
+
+## 5. Turn on sign-in protection
+
+In the same card, turn on **Require sign-in protection** and confirm. A sign-in's result then goes back only to the server that started it, so a sign-in link someone forwards gives nobody anything. New Alter apps start with it on; apps created before the feature start with it off. These servers already start every sign-in the protected way, so turning it on changes nothing for them; it refuses clients still on an Alter SDK that predates it.
+
+## 6. Choose who may sign in
+
+`ALLOWED_USERS` on each Worker is a comma-separated list of identity-provider user ids, emails, whole email domains (`@example.com`), or `*` for anyone your identity provider signs in.
+
+- With Alter Accounts set to **Anyone can sign up**, `*` means anyone with a Google account. Use it for a public server only.
+- Prefer user ids, or a domain your provider verifies, when people can sign up with an email they have not verified.
+- Changing the value needs no redeploy: `npx wrangler secret put ALLOWED_USERS` takes effect on the next request.
+
+## 7. Check that every server can start a sign-in
+
+```bash
+pnpm check:hosted --subdomain <your-subdomain>
+# or, for servers on your own domains:
+pnpm check:hosted https://gmail-mcp.example.com https://calendar-mcp.example.com
+```
+
+For each server it registers a client, opens the consent page and chooses **Allow and sign in**, the step Alter refuses when the return URL is missing:
+
+```
+ok   https://alter-gmail-mcp.<your-subdomain>.workers.dev  starts a sign-in
+FAIL https://alter-x-mcp.<your-subdomain>.workers.dev  Alter refused the return URL. Register https://alter-x-mcp.<your-subdomain>.workers.dev/authorize/return on the app: ...
+```
+
+Nobody signs in and no token is issued. Each run leaves one registered test client in each Worker's KV and one unused Alter sign-in session, which expires. Run it after every deploy and after any change to the app's sign-in settings.
+
+## 8. Sign in from a client
+
+Add a server to a client, e.g. `claude mcp add --transport http gmail https://alter-gmail-mcp.<your-subdomain>.workers.dev/mcp`, then `/mcp` in Claude Code to sign in. Sign in, connect the account when asked, and call a tool. `alter audit list --provider <provider-id> --limit 5` shows the call under your own identity.
+
+To see the servers keep people apart, sign in as a second person in another browser profile, connect a different account, and call the same tool: each sees only their own data, and the audit log shows two different end users.
+
+## Troubleshooting
+
+| What you see | Cause | Fix |
+|---|---|---|
+| "This server is not set up for sign-in yet" | The server's return URL is not registered on the app | Step 4, exactly as the message prints it |
+| "The sign-in could not be started" | Alter refused to start a sign-in for another reason, most often an `ALTER_SIGNIN_KEY` without the scopes in step 3 | Mint the key with those scopes and set it again |
+| "This server cannot start a sign-in bound to this browser" | Alter answered with a sign-in that is not bound to the browser, which the server refuses | Update the server from this repository (current Alter SDK) and redeploy |
+| "This account may not use this server." after signing in | `ALLOWED_USERS` does not include this person | Step 6 |
+| Signed in, but every call asks to sign in again | The person reconnected their account in Alter, so the old connection is gone | Sign in again from the client: it picks up the new connection |
+| The provider's consent screen says the app is unverified or blocks sign-in | The OAuth app at the provider is in testing mode or unverified | Publish the provider's OAuth app, or use Alter-managed credentials where the provider offers them |

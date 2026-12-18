@@ -40,7 +40,7 @@ Unlike personal inbox servers, Stripe accounts are typically shared across finan
 
 You need an Alter account and the [`alter` CLI](https://docs.alterauth.com/reference/cli) (0.10 or later). Replace `<app-id>` and `<agent-id>` below. Every step can also be done in the [Alter portal](https://portal.alterauth.com).
 
-**1. An Alter app with an identity provider** (Auth0, Clerk, Okta, WorkOS, Entra ID, or another OIDC provider). See [identity providers](https://docs.alterauth.com/admin/identity-provider) or the [5-minute Auth0 / Okta quickstart](https://github.com/AlterAIDev/multi-user-mcp-servers/blob/main/docs/idp-quickstart.md).
+**1. An Alter app with an identity provider** (Alter Accounts, Auth0, Clerk, Okta, WorkOS, Entra ID, or another OIDC provider). See [identity providers](https://docs.alterauth.com/admin/identity-provider) or the [identity provider quickstart](https://github.com/AlterAIDev/multi-user-mcp-servers/blob/main/docs/idp-quickstart.md).
 
 **2. Stripe as a provider.** Enable **Onboard accounts with OAuth** in [Stripe Connect OAuth Settings](https://dashboard.stripe.com/settings/connect/onboarding-options/oauth), add Alter's redirect URI, and add Stripe (`stripe`) to your Alter app with scope `read_write`. See [Stripe provider setup](https://docs.alterauth.com/reference/oauth-providers/stripe).
 
@@ -89,7 +89,7 @@ npx wrangler secret put ALTER_SIGNIN_KEY
 npx wrangler secret put ALLOWED_USERS
 ```
 
-Register the Worker's sign-in return URL on the Alter app: in the Alter dashboard, open the app's sign-in settings and add this exact address to its return URLs (use your own domain instead if the Worker is served from one). Until it is registered, Alter refuses to start a sign-in and the page says so.
+Register the Worker's sign-in return URL on the Alter app: in the Alter dashboard, open the app's **Identity Provider** page, then **Manage provider**, and in the **Sign-in protection** card add this exact address under **Return URLs** and save (use your own domain instead if the Worker is served from one). Until it is registered, Alter refuses to start a sign-in and the page says so. In the same card, turn on **Require sign-in protection**. The [hosted deployment checklist](https://github.com/AlterAIDev/multi-user-mcp-servers/blob/main/docs/deploy-hosted.md) covers every step, and `pnpm check:hosted` confirms each server can start a sign-in.
 
 ```
 https://alter-stripe-mcp.<your-subdomain>.workers.dev/authorize/return
@@ -148,7 +148,7 @@ To try it with two Stripe test accounts, fill each one with sample payments usin
 
 ## Enterprise / Company IdP
 
-This server works with any OIDC IdP (Okta, Microsoft Entra ID, Auth0, WorkOS, Clerk). For company-wide policy, audit to SIEM, and on-prem vault → [Alter](https://alterauth.com?utm_source=github&utm_medium=readme&utm_campaign=multi-user-mcp-servers). Want help connecting your company IdP? [Book a 20-minute architecture review](https://alterauth.com?utm_source=github&utm_medium=readme&utm_campaign=multi-user-mcp-servers) or email [founders@alterauth.com](mailto:founders@alterauth.com).
+This server works with Alter Accounts or any OIDC IdP (Okta, Microsoft Entra ID, Auth0, WorkOS, Clerk). For company-wide policy, audit to SIEM, and on-prem vault → [Alter](https://alterauth.com?utm_source=github&utm_medium=readme&utm_campaign=multi-user-mcp-servers). Want help connecting your company IdP? [Book a 20-minute architecture review](https://alterauth.com?utm_source=github&utm_medium=readme&utm_campaign=multi-user-mcp-servers) or email [founders@alterauth.com](mailto:founders@alterauth.com).
 
 ## License
 
