@@ -27,12 +27,16 @@
 // cookie, and the sender's browser never receives the code.
 //
 // Connect is bound the same way. Alter's Connect brings the browser back to
-// /authorize/connected, and the Worker accepts a new connection only there,
-// from the browser holding the cookie, and records it as confirmed; a sign-in
-// uses only a connection confirmed so. A Connect return in any other browser
-// ends the sign-in, and the agent gives up the connection it names. A server
-// can also require the connected account to be the email the person signed in
-// with (Google), and narrow its delegation to the scopes its tools use.
+// /authorize/connected, and the Worker finishes there only for the browser
+// holding the cookie. It does not take the outcome from the return address:
+// it asks Alter which connection the Connect session made, with the session's
+// token, which only the Worker holds. Alter has the person sign in before an
+// agent's Connect gives the agent anything, so only the signed-in person can
+// make that connection. The Worker records it as confirmed, and a later
+// sign-in uses only a connection confirmed so. A Connect return in any other
+// browser finishes nothing. A server can also require the connected account
+// to be the email the person signed in with (Google), and narrow its
+// delegation to the scopes its tools use.
 //
 // Every tool call then runs through the signed-in person's own connection,
 // under the policies set in Alter on the agent and on that person, and is
@@ -53,7 +57,7 @@ import type {
   OAuthHelpers,
   OAuthProviderOptions,
 } from "@cloudflare/workers-oauth-provider";
-import { Agent, App } from "@alter-ai/alter-sdk";
+import { Agent, App, ConnectFlowError, ConnectTimeoutError } from "@alter-ai/alter-sdk";
 import type { UnifiedGrantListResult } from "@alter-ai/alter-sdk";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
@@ -152,16 +156,40 @@ export interface Connection {
   createdAt: string;
 }
 
+/** A Connect session the Worker started. */
+export interface ConnectStart {
+  /** Where the browser goes to connect. */
+  url: string;
+  /** Asks Alter how the session ended. Kept by the Worker (encrypted in KV), never sent to the browser. */
+  sessionToken: string;
+}
+
+/** How a Connect session ended, as Alter reports it. */
+export type ConnectOutcome =
+  | { status: "connected"; connection: Connection }
+  /** Alter reports a finished session, but no connection of the person's delegated to the agent. */
+  | { status: "missing" }
+  /** Ended without a connection; `code` is Alter's error code, when it gave one. */
+  | { status: "failed"; code: string | null }
+  /** Not finished yet, or expired. */
+  | { status: "unfinished" };
+
 /** The signed-in person's own connections to the provider, delegated to this server's agent. */
 export interface Access {
   /** The person's active connections delegated to the agent, newest first, found with their identity-provider token. */
   list(userToken: string): Promise<Connection[]>;
   /**
-   * A Connect link that connects the person's account, delegates it to the
+   * A Connect session that connects the person's account, delegates it to the
    * agent, and brings the browser back to `returnUrl`. Throws
    * ConnectStartError, with a message fit to show, when it cannot be started.
    */
-  connect(userToken: string, returnUrl: string): Promise<string>;
+  connect(userToken: string, returnUrl: string): Promise<ConnectStart>;
+  /**
+   * How the Connect session `sessionToken` ended, from Alter itself and never
+   * from the return address, waiting up to `waitMs` for an unfinished one.
+   * Throws when it cannot be checked (typically an expired identity-provider token).
+   */
+  outcome(userToken: string, sessionToken: string, waitMs: number): Promise<ConnectOutcome>;
   /** Removes the agent's access through `connection`; the person's own connection stays. */
   revoke(connection: Connection): Promise<void>;
   close(): Promise<void>;
@@ -261,29 +289,43 @@ async function revokeOwnDelegation(agent: Agent, connection: Connection): Promis
   await agent.revokeDelegation(connection.parentGrantId);
 }
 
+/** The person's connection that `grantId` names, or the one delegated from it. */
+export const connectionNamed = (connections: readonly Connection[], grantId: string) =>
+  connections.find((connection) => connection.grantId === grantId) ?? connections.find((connection) => connection.parentGrantId === grantId);
+
+/** An error code safe to show: Alter's codes are short snake_case words. */
+const errorCode = (value: unknown) => (typeof value === "string" && /^[a-z0-9_]{1,64}$/.test(value) ? value : null);
+
+/** How often to ask Alter about a Connect session while waiting. */
+const CONNECT_POLL_INTERVAL_MS = 1000;
+
 export function alterAccess(env: Pick<HostedEnv, "ALTER_AGENT_API_KEY" | "ALTER_SIGNIN_KEY">, provider: string, scopes?: readonly string[]): Access {
   const agent = new Agent({ apiKey: env.ALTER_AGENT_API_KEY });
   let app: App | undefined;
+  let agentId: Promise<string> | undefined;
+  // Connect sessions are started, and read back, with the app key: Alter answers a session's outcome only to its app.
+  const sessions = () => (app ??= new App({ apiKey: env.ALTER_SIGNIN_KEY }));
+  const ownId = () => (agentId ??= agent.me().then((self) => self.id));
+  const list = async (userToken: string) => {
+    // Without a token the listing would be every person's delegations: never ask for it.
+    if (!userToken) throw new Error("No identity-provider token to look up the connection with.");
+    // endUserToken scopes the agent's delegated connections to this person; Alter verifies the token.
+    const page = await agent.listGrants({ providerId: provider, status: "active", endUserToken: userToken });
+    return delegatedConnections(page.grants);
+  };
   return {
-    async list(userToken) {
-      // Without a token the listing would be every person's delegations: never ask for it.
-      if (!userToken) throw new Error("No identity-provider token to look up the connection with.");
-      // endUserToken scopes the agent's delegated connections to this person; Alter verifies the token.
-      const page = await agent.listGrants({ providerId: provider, status: "active", endUserToken: userToken });
-      return delegatedConnections(page.grants);
-    },
+    list,
     async connect(userToken, returnUrl) {
-      const self = await agent.me();
-      app ??= new App({ apiKey: env.ALTER_SIGNIN_KEY });
+      const id = await ownId();
       try {
-        const session = await app.createConnectSession({
+        const session = await sessions().createConnectSession({
           allowedProviders: [provider],
-          agent: self.id,
+          agent: id,
           userToken,
           returnUrl,
           ...(scopes?.length ? { scopeConstraint: [...scopes] } : {}),
         });
-        return session.connectUrl;
+        return { url: session.connectUrl, sessionToken: session.sessionToken };
       } catch (error) {
         // Alter refuses a narrowing outside the provider's configured scopes (invalid_scope_constraint).
         if (scopes?.length && errorMentions(error, "invalid_scope_constraint")) {
@@ -293,6 +335,27 @@ export function alterAccess(env: Pick<HostedEnv, "ALTER_AGENT_API_KEY" | "ALTER_
         }
         throw error;
       }
+    },
+    async outcome(userToken, sessionToken, waitMs) {
+      const id = await ownId();
+      let results: Awaited<ReturnType<App["pollConnectSession"]>>;
+      try {
+        results = await sessions().pollConnectSession(sessionToken, { timeoutMs: waitMs, pollIntervalMs: Math.min(CONNECT_POLL_INTERVAL_MS, waitMs) });
+      } catch (error) {
+        // A timeout is a ConnectFlowError too: the session has not finished, or it expired.
+        if (error instanceof ConnectTimeoutError) return { status: "unfinished" };
+        if (error instanceof ConnectFlowError) return { status: "failed", code: errorCode(error.details.error_code) };
+        throw error;
+      }
+      // Only what the session delegated to this server's agent.
+      const named = results.filter((result) => result.providerId === provider && result.delegation?.agentId === id);
+      if (named.length === 0) return { status: "missing" };
+      const connections = await list(userToken);
+      for (const result of named) {
+        const connection = connectionNamed(connections, result.grantId);
+        if (connection) return { status: "connected", connection };
+      }
+      return { status: "missing" };
     },
     revoke: (connection) => revokeOwnDelegation(agent, connection),
     async close() {
@@ -313,15 +376,22 @@ export function delegatedKeys(grants: readonly UnifiedGrant[], slug: string): Co
 /** Access with each person's own API key: they enter it on Alter's page, so this server never sees it. */
 export function alterKeyAccess(env: Pick<HostedEnv, "ALTER_AGENT_API_KEY">, slug: string): Access {
   const agent = new Agent({ apiKey: env.ALTER_AGENT_API_KEY });
+  const list = async (userToken: string) => {
+    if (!userToken) throw new Error("No identity-provider token to look up the connection with.");
+    const page = await agent.listGrants({ providerId: slug, status: "active", endUserToken: userToken });
+    return delegatedKeys(page.grants, slug);
+  };
   return {
-    async list(userToken) {
-      if (!userToken) throw new Error("No identity-provider token to look up the connection with.");
-      const page = await agent.listGrants({ providerId: slug, status: "active", endUserToken: userToken });
-      return delegatedKeys(page.grants, slug);
-    },
+    list,
     async connect(userToken, returnUrl) {
       const session = await agent.createManagedSecretConnectSession({ provider: slug, userToken, returnUrl });
-      return session.connectUrl;
+      return { url: session.connectUrl, sessionToken: session.sessionToken };
+    },
+    // The SDK reads back only OAuth Connect sessions. Alter has the person sign in before a key is
+    // delegated to the agent, so a key delegated to it is the person's own: the newest is used.
+    async outcome(userToken) {
+      const [newest] = await list(userToken);
+      return newest ? { status: "connected", connection: newest } : { status: "unfinished" };
     },
     revoke: (connection) => revokeOwnDelegation(agent, connection),
     close: () => agent.close(),
@@ -363,8 +433,8 @@ type Pending =
   | { stage: "signin"; sessionToken: string; bindingHash: string }
   /** The return address redeemed the code for the starting browser and is finishing. */
   | { stage: "signedin"; userToken: string; user: SignedInUser; bindingHash: string }
-  /** Signed in with no usable connection: sent to Connect, which comes back to CONNECTED_PATH. */
-  | { stage: "connect"; userToken: string; user: SignedInUser; bindingHash: string };
+  /** Signed in with no usable connection: sent to Connect, which comes back to CONNECTED_PATH. `connectSession` reads its outcome. */
+  | { stage: "connect"; userToken: string; user: SignedInUser; bindingHash: string; connectSession: string };
 
 const encoder = new TextEncoder();
 
@@ -409,10 +479,10 @@ export async function deletePending(kv: KvLike, state: string): Promise<void> {
 }
 
 // ── Confirmed connections ────────────────────────────────────────────────────
-// A connection is used only once the browser that signed in has brought it
-// back from Connect. One made through a forwarded Connect link is never
-// confirmed, so no later sign-in picks it up either. Keyed by a hash of the
-// connection's id; the record holds only whose it is.
+// A connection is used only once Alter has reported it as what a Connect
+// session made, when the browser that signed in came back from that session.
+// One made any other way is never confirmed, so no sign-in picks it up. Keyed
+// by a hash of the connection's id; the record holds only whose it is.
 
 async function confirmedKey(grantId: string): Promise<string> {
   return `alter-connection:${hex(await sha256(`connection:${grantId}`))}`;
@@ -466,8 +536,9 @@ async function usableConnection(kv: KvLike, connections: readonly Connection[], 
 // record. Every address of the flow requires it, until the flow ends.
 // One cookie per sign-in, so two tabs do not replace each other's.
 
-// The pending record is saved at most three times (sign-in, signed in, connect),
-// each with a fresh TTL, so the cookie outlives every one of them.
+// The pending record is saved again at each step (and at each new try at
+// Connect), each time for PENDING_TTL_SECONDS; the cookie lasts three times
+// that, longer than a sign-in takes.
 const BINDING_COOKIE_MAX_AGE = 3 * PENDING_TTL_SECONDS;
 
 async function bindingCookieName(state: string): Promise<string> {
@@ -583,7 +654,7 @@ function connectResponse(site: HostedSite, state: string, user: SignedInUser, no
   return html(connectPage(site, state, user, notice), status, new Headers());
 }
 
-/** Where Connect brings the browser back for this sign-in. Alter adds the outcome to the query. */
+/** Where Connect brings the browser back for this sign-in. Alter adds the outcome to the query, which the Worker does not trust. */
 const connectedUrl = (origin: string, state: string) => `${origin}${CONNECTED_PATH}?${new URLSearchParams({ state })}`;
 
 /** A 302 that keeps the cookies in `headers`. No referrer: the return address carries a one-time code. */
@@ -716,9 +787,9 @@ async function resolveSignedIn(
   }
   const found = await usableConnection(env.OAUTH_KV, await access.list(userToken), user, site);
   if (found) return finishFor(request, state, env, user, found.grantId);
-  const connectUrl = await access.connect(userToken, connectedUrl(new URL(request.url).origin, state));
-  await savePending(env.OAUTH_KV, state, { stage: "connect", userToken, user, bindingHash });
-  return { kind: "connect", connectUrl };
+  const started = await access.connect(userToken, connectedUrl(new URL(request.url).origin, state));
+  await savePending(env.OAUTH_KV, state, { stage: "connect", userToken, user, bindingHash, connectSession: started.sessionToken });
+  return { kind: "connect", connectUrl: started.url };
 }
 
 /**
@@ -785,54 +856,52 @@ async function signInReturn(request: Request, url: URL, env: HostedEnv, site: Ho
   }
 }
 
-/** The person's connection Connect brought back: `grantId` names it, or the grant it was delegated from. */
-const connectionNamed = (connections: readonly Connection[], grantId: string) =>
-  connections.find((connection) => connection.grantId === grantId) ?? connections.find((connection) => connection.parentGrantId === grantId);
-
-/** An `error_code` safe to show: Alter's codes are short snake_case words. */
-const errorCode = (value: string | null) => (value && /^[a-z0-9_]{1,64}$/.test(value) ? value : null);
+/** How long to wait for Alter to report a Connect session the browser came back from. */
+export const CONNECT_WAIT_MS = 5000;
+/** When the return address says Connect failed: Alter is asked once, since the address alone proves nothing. */
+export const CONNECT_FAILED_WAIT_MS = 1000;
 
 /**
- * The browser, back from Alter's Connect with the outcome in the query:
- * `alter_connect_success` and the new connection's `grant_id`, or
- * `alter_connect_error`. Only the browser that started the sign-in may finish
- * it, and only with a connection that is the signed-in person's own and meets
- * this server's rules. A return in any other browser ends the sign-in, and the
- * agent gives up the connection it names.
+ * The browser, back from Alter's Connect. Only the browser that started the
+ * sign-in may finish it. The query is not trusted, since anyone can visit
+ * this address: the Worker asks Alter how this sign-in's Connect session
+ * ended, and finishes only with the connection Alter reports, when it is the
+ * signed-in person's own and meets this server's rules. A return in any other
+ * browser finishes nothing and changes nothing.
  */
 async function connectReturn(request: Request, url: URL, env: HostedEnv, site: HostedSite, deps: HostedDeps): Promise<Response> {
   const state = url.searchParams.get("state") ?? "";
-  const grantId = url.searchParams.get("grant_id") ?? "";
-  const connected = url.searchParams.get("alter_connect_success") === "true" && grantId !== "";
   const pending = state ? await loadPending(env.OAUTH_KV, state) : null;
   if (!pending) return errorPage("This sign-in expired, so nobody was given access. Start again from your MCP client.", 410);
 
   if (!(await startedInThisBrowser(request, state, pending.bindingHash))) {
-    if (connected && pending.stage === "connect") await disownForwarded(env, deps, state, pending, grantId);
     return errorPage(
-      "This connect link was started in another browser, so nobody was given access through it. If someone sent you this link, do not try again. To connect your own app, start from your MCP client.",
+      "This connect link was started in another browser, so it cannot finish this sign-in. If someone sent you this link, do not use it. To connect your own app, start from your MCP client.",
       403,
     );
   }
   if (pending.stage !== "connect") return errorPage("This sign-in was already completed. If you are not connected, start again from your MCP client.", 409);
   const { user } = pending;
 
-  if (!connected) {
-    const code = errorCode(url.searchParams.get("error_code"));
-    return connectResponse(site, state, user, `Connecting your ${site.accountName} did not finish${code ? ` (${code})` : ""}. You can try again.`, 400);
-  }
-
   const access = deps.access(env);
   try {
-    let connections: Connection[];
+    let outcome: ConnectOutcome;
     try {
-      connections = await access.list(pending.userToken);
-    } catch {
+      const waitMs = url.searchParams.has("alter_connect_error") ? CONNECT_FAILED_WAIT_MS : CONNECT_WAIT_MS;
+      outcome = await access.outcome(pending.userToken, pending.connectSession, waitMs);
+    } catch (error) {
       // Typically the identity-provider token expired while connecting.
+      console.warn("Reading the Connect outcome failed:", error instanceof Error ? error.message : String(error));
       return respond(await refuseFor(request, state, env, 400, "The sign-in expired before the connection finished. Start again from your MCP client."));
     }
-    const connection = connectionNamed(connections, grantId);
-    if (!connection) return connectResponse(site, state, user, `The new ${site.accountName} connection could not be found. Try connecting again.`, 409);
+    if (outcome.status === "unfinished" || outcome.status === "failed") {
+      const code = outcome.status === "failed" ? errorCode(outcome.code) : null;
+      return connectResponse(site, state, user, `Connecting your ${site.accountName} did not finish${code ? ` (${code})` : ""}. You can try again.`, 400);
+    }
+    if (outcome.status === "missing") {
+      return connectResponse(site, state, user, `The new ${site.accountName} connection could not be found. Try connecting again.`, 409);
+    }
+    const { connection } = outcome;
 
     const broken = ruleBroken(connection, user, site);
     if (broken) {
@@ -854,28 +923,6 @@ async function connectReturn(request: Request, url: URL, env: HostedEnv, site: H
   }
 }
 
-/**
- * A browser other than the one that signed in came back from this sign-in's
- * Connect: the agent gives up the connection it names, and the sign-in ends.
- * A `grant_id` that is not among the signed-in person's connections changes
- * nothing, so knowing `state` alone cannot end someone's sign-in.
- */
-async function disownForwarded(env: HostedEnv, deps: HostedDeps, state: string, pending: Extract<Pending, { stage: "connect" }>, grantId: string): Promise<void> {
-  const access = deps.access(env);
-  try {
-    const connection = connectionNamed(await access.list(pending.userToken), grantId);
-    if (!connection) return;
-    await deletePending(env.OAUTH_KV, state);
-    await access.revoke(connection);
-  } catch (error) {
-    // The token may have expired: end the sign-in anyway. The connection is never confirmed, so it is never used.
-    await deletePending(env.OAUTH_KV, state);
-    console.warn("Giving up a connection returned to another browser failed:", error instanceof Error ? error.message : String(error));
-  } finally {
-    await access.close();
-  }
-}
-
 /** The Connect page's button: a new Connect session for the person signed in in this browser. */
 async function connectAgain(request: Request, url: URL, env: HostedEnv, site: HostedSite, deps: HostedDeps): Promise<Response> {
   const form = await request.formData();
@@ -888,7 +935,10 @@ async function connectAgain(request: Request, url: URL, env: HostedEnv, site: Ho
   if (pending.stage !== "connect") return errorPage("This sign-in was already completed. If you are not connected, start again from your MCP client.", 409);
   const access = deps.access(env);
   try {
-    return redirect(await access.connect(pending.userToken, connectedUrl(url.origin, state)), new Headers());
+    const started = await access.connect(pending.userToken, connectedUrl(url.origin, state));
+    // The way back reads this session's outcome, not the earlier one's.
+    await savePending(env.OAUTH_KV, state, { ...pending, connectSession: started.sessionToken });
+    return redirect(started.url, new Headers());
   } finally {
     await access.close();
   }
