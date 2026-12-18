@@ -40,7 +40,7 @@ You need an Alter account and the [`alter` CLI](https://docs.alterauth.com/refer
 
 **1. An Alter app with an identity provider** (Alter Accounts, Auth0, Clerk, Okta, WorkOS, Entra ID, or another OIDC provider), so each user delegates their Slack connection to the agent. See [identity providers](https://docs.alterauth.com/admin/identity-provider) or the [identity provider quickstart](https://github.com/AlterAIDev/multi-user-mcp-servers/blob/main/docs/idp-quickstart.md).
 
-**2. Slack as a provider.** Create a Slack app at [api.slack.com/apps](https://api.slack.com/apps), add Alter's redirect URI, turn on token rotation if desired, and add Slack (provider `slack`) to your Alter app with these bot scopes:
+**2. Slack as a provider.** Create a Slack app at [api.slack.com/apps](https://api.slack.com/apps), add Alter's redirect URI (`https://backend.alterauth.com/sdk/oauth/connect/callback`), turn on token rotation if desired, and add Slack (provider `slack`) to your Alter app with these bot scopes:
 
 - `channels:read`, `groups:read`, `im:read`, `mpim:read`
 - `channels:history`, `groups:history`, `im:history`, `mpim:history`

@@ -35,7 +35,7 @@ You need an Alter account and the [`alter` CLI](https://docs.alterauth.com/refer
 
 **1. An Alter app with an identity provider** (Alter Accounts, Auth0, Clerk, Okta, WorkOS, Entra ID, or another OIDC provider), so you can delegate your Notion to an agent. See [identity providers](https://docs.alterauth.com/admin/identity-provider) or the [identity provider quickstart](https://github.com/AlterAIDev/multi-user-mcp-servers/blob/main/docs/idp-quickstart.md).
 
-**2. Notion as a provider.** In the [Notion developer portal](https://app.notion.com/developers), create a public connection, add Alter's redirect URI, choose its capabilities (for these tools: read content, update content, insert content, read comments, insert comments), and copy the OAuth client ID and secret into your Alter app. See [Notion provider setup](https://docs.alterauth.com/reference/oauth-providers/notion).
+**2. Notion as a provider.** In the [Notion developer portal](https://app.notion.com/developers), create a public connection, add Alter's redirect URI (`https://backend.alterauth.com/sdk/oauth/connect/callback`), choose its capabilities (for these tools: read content, update content, insert content, read comments, insert comments), and copy the OAuth client ID and secret into your Alter app. See [Notion provider setup](https://docs.alterauth.com/reference/oauth-providers/notion).
 
 **3. An agent.** Because Notion grants carry no scopes, the agent's Notion entry needs only one placeholder value. The key is printed once, in the `api_key` field:
 

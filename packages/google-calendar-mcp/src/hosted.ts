@@ -333,6 +333,15 @@ export function alterAccess(env: Pick<HostedEnv, "ALTER_AGENT_API_KEY" | "ALTER_
             `This server is not set up to connect accounts yet: its operator must add these scopes to the ${provider} provider in Alter: ${scopes.join(", ")}.`,
           );
         }
+        // Alter refuses a delegation this server's agent could not use: its capability allowlist
+        // lacks the provider, or a scope the delegation would carry (agent_allowlist_exceeded).
+        if (errorMentions(error, "agent_allowlist_exceeded")) {
+          throw new ConnectStartError(
+            scopes?.length
+              ? `This server is not set up to connect accounts yet: its operator must allow this server's agent these ${provider} scopes in Alter: ${scopes.join(", ")}.`
+              : `This server is not set up to connect accounts yet: its operator must allow this server's agent every scope of the ${provider} provider in Alter.`,
+          );
+        }
         throw error;
       }
     },

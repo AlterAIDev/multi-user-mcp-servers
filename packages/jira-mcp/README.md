@@ -40,7 +40,7 @@ You need an Alter account and the [`alter` CLI](https://docs.alterauth.com/refer
 
 **1. An Alter app with an identity provider** (Alter Accounts, Auth0, Clerk, Okta, WorkOS, Entra ID, or another OIDC provider). See [identity providers](https://docs.alterauth.com/admin/identity-provider) or the [identity provider quickstart](https://github.com/AlterAIDev/multi-user-mcp-servers/blob/main/docs/idp-quickstart.md).
 
-**2. Atlassian as a provider.** Create an OAuth 2.0 (3LO) integration in the [Atlassian Developer Console](https://developer.atlassian.com/console/myapps/), add Alter's redirect URI, enable Jira API permissions, and add Atlassian (provider **`atlassian`**) to your Alter app with scopes:
+**2. Atlassian as a provider.** Create an OAuth 2.0 (3LO) integration in the [Atlassian Developer Console](https://developer.atlassian.com/console/myapps/), add Alter's redirect URI (`https://backend.alterauth.com/sdk/oauth/connect/callback`), enable Jira API permissions, and add Atlassian (provider **`atlassian`**) to your Alter app with scopes:
 
 - `read:jira-work`
 - `write:jira-work`

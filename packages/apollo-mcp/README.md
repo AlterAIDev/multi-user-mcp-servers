@@ -53,7 +53,7 @@ You need an Alter account and the [`alter` CLI](https://docs.alterauth.com/refer
 
 **1. An Alter app with an identity provider** (Alter Accounts, Auth0, Clerk, Okta, WorkOS, Entra ID, or another OIDC provider). See [identity providers](https://docs.alterauth.com/admin/identity-provider) or the [identity provider quickstart](https://github.com/AlterAIDev/multi-user-mcp-servers/blob/main/docs/idp-quickstart.md).
 
-**2. Apollo as a provider.** In Apollo, open **Settings → Integrations → API Keys → OAuth registration**, add Alter's redirect URI, and select the scopes the tools use:
+**2. Apollo as a provider.** In Apollo, open **Settings → Integrations → API Keys → OAuth registration**, add Alter's redirect URI (`https://backend.alterauth.com/sdk/oauth/connect/callback`), and select the scopes the tools use:
 
 | Scope | Used by |
 |---|---|

@@ -15,7 +15,30 @@ People sign in to every hosted server through the app's identity provider.
 
 Follow **Set up** in each server's README: configure the server's provider on the app (an OAuth provider, or a managed secret for API-key services such as Stripe), and create the server's agent with the scopes listed there. Keep each agent's key for step 3. One agent per server.
 
-The Google servers share one provider, `google`: give it every scope the Google servers you run list (Gmail's, Calendar's and Drive's), and each agent only its own. Each server narrows its access to its own scopes, so an agent's allowlist needs nothing more. The portal may still note that an agent's allowlist does not cover all of the provider's scopes: that is expected here.
+Every provider's OAuth app takes the same redirect (callback) URL:
+
+```
+https://backend.alterauth.com/sdk/oauth/connect/callback
+```
+
+**Give each agent every scope its server asks for.** Alter refuses to connect an account to an agent whose capability allowlist could not use it, and the person sees "This server is not set up to connect accounts yet: its operator must allow this server's agent …". What a server asks for depends on the server:
+
+- **Every server except the Google ones** asks for every scope configured on its provider in Alter. Its agent's allowlist needs all of them, including any you add beyond the README's list: GitHub configured with `user:email` as well as `repo` and `read:user` needs `user:email` on the agent too. When you add a scope to a provider, add it to the agent in the same sitting.
+- **The Google servers** share one provider, `google`: give it every scope the Google servers you run list (Gmail's, Calendar's and Drive's), and each agent only its own. Each Google server narrows its access to its own scopes, so its agent's allowlist needs nothing more. The portal may still note that an agent's allowlist does not cover all of the provider's scopes: that is expected here.
+
+To check, compare `alter providers list --app <app-id> --output json` (each provider's `scopes`) with `alter agents show --app <app-id> --agent <agent-id> --output json` (the agent's `scopes`).
+
+**Let other people connect.** A provider's OAuth app often starts out usable only by the people who made it. For a server other people use:
+
+| Provider | What to change |
+|---|---|
+| Google | Publish the OAuth consent screen (**In production**). Restricted scopes, such as Gmail's, also need Google's verification before people outside your organization stop seeing the unverified-app warning. |
+| GitHub | Use an **OAuth App**, not a GitHub App: any GitHub user can authorize an OAuth App. |
+| Slack | **Manage Distribution** → turn on public distribution, so people in other workspaces can install the app. |
+| Atlassian (Jira) | **Distribution** → set the status to **Sharing** (it needs a vendor name and a privacy policy URL). Until then only the app's owner can connect. |
+| Notion | Make it a **public** connection, not an internal one. |
+
+For other providers, check the provider's documentation for how its apps are distributed.
 
 For servers that act through each person's OAuth connection, a rule that requires approval and names no approvers goes to the account's owner, who decides in their Alter Wallet. Leave approvers off agent and provider rules so each person approves only their own actions.
 
@@ -106,6 +129,9 @@ To see the servers keep people apart, sign in as a second person in another brow
 | "The sign-in could not be started" | Alter refused to start a sign-in for another reason, most often an `ALTER_SIGNIN_KEY` without the scopes in step 3 | Mint the key with those scopes and set it again |
 | "This server cannot start a sign-in bound to this browser" | Alter answered with a sign-in that is not bound to the browser, which the server refuses | Update the server from this repository (current Alter SDK) and redeploy |
 | "This server is not set up to connect accounts yet: its operator must add these scopes …" | The server narrows its access to scopes the provider on the app does not include | Add the scopes it names to the provider (step 2) |
+| "This server is not set up to connect accounts yet: its operator must allow this server's agent …" | The server's agent is not allowlisted for every scope the server asks for | Add the scopes to the agent: in the portal, **Agent Identity** → the agent → **Edit**, or `alter agents update` (step 2) |
+| "The sign-in could not be finished" | Alter refused to start connecting the account for another reason | `npx wrangler tail` on the Worker, then sign in again: the log names Alter's error |
+| Only the person who made the provider's OAuth app can connect | The app at the provider is not shared or distributed | **Let other people connect** in step 2 |
 | "You signed in as …, but connected … as …" | A Google server uses only the Google account the person signed in with | Connect that account when asked again |
 | "This account may not use this server." after signing in | `ALLOWED_USERS` does not include this person | Step 6 |
 | Signed in, but every call asks to sign in again | The person reconnected their account in Alter, so the old connection is gone | Sign in again from the client: it picks up the new connection |

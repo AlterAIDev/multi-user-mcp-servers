@@ -42,7 +42,7 @@ You need an Alter account and the [`alter` CLI](https://docs.alterauth.com/refer
 
 **1. An Alter app with an identity provider** (Alter Accounts, Auth0, Clerk, Okta, WorkOS, Entra ID, or another OIDC provider). See [identity providers](https://docs.alterauth.com/admin/identity-provider) or the [identity provider quickstart](https://github.com/AlterAIDev/multi-user-mcp-servers/blob/main/docs/idp-quickstart.md).
 
-**2. Stripe as a provider.** Enable **Onboard accounts with OAuth** in [Stripe Connect OAuth Settings](https://dashboard.stripe.com/settings/connect/onboarding-options/oauth), add Alter's redirect URI, and add Stripe (`stripe`) to your Alter app with scope `read_write`. See [Stripe provider setup](https://docs.alterauth.com/reference/oauth-providers/stripe).
+**2. Stripe as a provider.** Enable **Onboard accounts with OAuth** in [Stripe Connect OAuth Settings](https://dashboard.stripe.com/settings/connect/onboarding-options/oauth), add Alter's redirect URI (`https://backend.alterauth.com/sdk/oauth/connect/callback`), and add Stripe (`stripe`) to your Alter app with scope `read_write`. See [Stripe provider setup](https://docs.alterauth.com/reference/oauth-providers/stripe).
 
 **3. An agent.** The key is printed once, in the `api_key` field:
 

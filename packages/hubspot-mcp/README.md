@@ -40,7 +40,7 @@ You need an Alter account and the [`alter` CLI](https://docs.alterauth.com/refer
 
 **1. An Alter app with an identity provider** (Alter Accounts, Auth0, Clerk, Okta, WorkOS, Entra ID, or another OIDC provider). See [identity providers](https://docs.alterauth.com/admin/identity-provider) or the [identity provider quickstart](https://github.com/AlterAIDev/multi-user-mcp-servers/blob/main/docs/idp-quickstart.md).
 
-**2. HubSpot as a provider.** Create a HubSpot OAuth app via the HubSpot CLI (see [HubSpot provider setup](https://docs.alterauth.com/reference/oauth-providers/hubspot)), add Alter's redirect URI, and add HubSpot (`hubspot`) to your Alter app with scopes:
+**2. HubSpot as a provider.** Create a HubSpot OAuth app via the HubSpot CLI (see [HubSpot provider setup](https://docs.alterauth.com/reference/oauth-providers/hubspot)), add Alter's redirect URI (`https://backend.alterauth.com/sdk/oauth/connect/callback`), and add HubSpot (`hubspot`) to your Alter app with scopes:
 
 - `crm.objects.contacts.read`, `crm.objects.contacts.write`
 - `crm.objects.companies.read`, `crm.objects.companies.write`

@@ -41,7 +41,7 @@ You need an Alter account and the [`alter` CLI](https://docs.alterauth.com/refer
 
 **1. An Alter app with an identity provider** (Alter Accounts, Auth0, Clerk, Okta, WorkOS, Entra ID, or another OIDC provider). See [identity providers](https://docs.alterauth.com/admin/identity-provider) or the [identity provider quickstart](https://github.com/AlterAIDev/multi-user-mcp-servers/blob/main/docs/idp-quickstart.md).
 
-**2. GitHub as a provider.** Create a GitHub OAuth App under [GitHub Developer Settings](https://github.com/settings/developers) (leave **Expire user access tokens** enabled so Alter refreshes 8-hour tokens automatically) and add GitHub (`github`) to your Alter app with scopes `repo` and `read:user` (or `public_repo` for public-only repos). See [GitHub provider setup](https://docs.alterauth.com/reference/oauth-providers/github).
+**2. GitHub as a provider.** Create a GitHub OAuth App (not a GitHub App) under [GitHub Developer Settings](https://github.com/settings/developers) with Alter's callback URL (`https://backend.alterauth.com/sdk/oauth/connect/callback`) as its **Authorization callback URL** (leave **Expire user access tokens** enabled so Alter refreshes 8-hour tokens automatically) and add GitHub (`github`) to your Alter app with scopes `repo` and `read:user` (or `public_repo` for public-only repos). The server asks for every scope you configure on the provider, so give the agent (step 3) all of them, including any you add beyond these two (such as `user:email`): Alter refuses to connect an account the agent could not use. See [GitHub provider setup](https://docs.alterauth.com/reference/oauth-providers/github).
 
 **3. An agent.** The key is printed once, in the `api_key` field:
 

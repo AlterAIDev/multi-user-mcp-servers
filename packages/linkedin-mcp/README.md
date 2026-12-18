@@ -35,7 +35,7 @@ You need an Alter account and the [`alter` CLI](https://docs.alterauth.com/refer
 
 **1. An Alter app with an identity provider** (Alter Accounts, Auth0, Clerk, Okta, WorkOS, Entra ID, or another OIDC provider), so you can delegate your LinkedIn account to an agent. See [identity providers](https://docs.alterauth.com/admin/identity-provider) or the [identity provider quickstart](https://github.com/AlterAIDev/multi-user-mcp-servers/blob/main/docs/idp-quickstart.md).
 
-**2. LinkedIn as a provider.** Create an app in the [LinkedIn developer portal](https://www.linkedin.com/developers/apps), add the **Sign In with LinkedIn using OpenID Connect** and **Share on LinkedIn** products (both self-service), and add it to your Alter app with the scopes `openid`, `profile`, `email` and `w_member_social`. See [LinkedIn provider setup](https://docs.alterauth.com/reference/oauth-providers/linkedin).
+**2. LinkedIn as a provider.** Create an app in the [LinkedIn developer portal](https://www.linkedin.com/developers/apps), add the **Sign In with LinkedIn using OpenID Connect** and **Share on LinkedIn** products (both self-service), add Alter's redirect URL (`https://backend.alterauth.com/sdk/oauth/connect/callback`) under **Auth**, and add it to your Alter app with the scopes `openid`, `profile`, `email` and `w_member_social`. See [LinkedIn provider setup](https://docs.alterauth.com/reference/oauth-providers/linkedin).
 
 **3. An agent.** The key is printed once, in the `api_key` field:
 

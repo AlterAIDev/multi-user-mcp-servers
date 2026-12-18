@@ -41,7 +41,7 @@ You need an Alter account and the [`alter` CLI](https://docs.alterauth.com/refer
 
 **1. An Alter app with an identity provider** (Alter Accounts, Auth0, Clerk, Okta, WorkOS, Entra ID, or another OIDC provider), so you can delegate your X account to an agent. See [identity providers](https://docs.alterauth.com/admin/identity-provider) or the [identity provider quickstart](https://github.com/AlterAIDev/multi-user-mcp-servers/blob/main/docs/idp-quickstart.md).
 
-**2. X as a provider.** In the [X developer portal](https://developer.x.com/en/portal/dashboard), create an app, turn on OAuth 2.0 as a **Web App**, add Alter's callback URL, and copy the client ID and secret. Add X (provider `twitter`) to your Alter app with the scopes `tweet.read`, `tweet.write`, `users.read`, `like.write`, `media.write` and `offline.access`. See [X provider setup](https://docs.alterauth.com/reference/oauth-providers/twitter).
+**2. X as a provider.** In the [X developer portal](https://developer.x.com/en/portal/dashboard), create an app, turn on OAuth 2.0 as a **Web App**, add Alter's callback URL (`https://backend.alterauth.com/sdk/oauth/connect/callback`), and copy the client ID and secret. Add X (provider `twitter`) to your Alter app with the scopes `tweet.read`, `tweet.write`, `users.read`, `like.write`, `media.write` and `offline.access`. See [X provider setup](https://docs.alterauth.com/reference/oauth-providers/twitter).
 
 **3. An agent.** The key is printed once, in the `api_key` field:
 
