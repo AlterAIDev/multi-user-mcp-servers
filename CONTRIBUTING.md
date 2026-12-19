@@ -13,20 +13,15 @@ pnpm build
 
 Node 20 or later. Tests use Node's built-in test runner against a fake Alter client, so they need no Alter or provider accounts.
 
-## Build your own MCP server
+## Add a server
 
-These servers are a pattern, not a fixed set: an MCP server that holds only an Alter agent key and reaches the provider through Alter. You can build one for any of the [130+ providers Alter supports](https://alterauth.com/integrations/), here or in your own codebase.
+`pnpm new-server <provider> --api <url>` writes a server that passes every check below. [Build an MCP server for any provider](docs/build-a-server.md) covers the rest, from writing the tools to choosing the policy. To contribute one here, also:
 
-### In this repository
-
-Copy the server closest to what you need (`packages/github-mcp` for REST APIs, `packages/linear-mcp` for GraphQL), then:
-
-1. Rename the folder (`packages/<name>-mcp`), update `package.json` (`name`, `mcpName`, `publishConfig.access: "public"`, `bin`, `description`), `server.json`, `wrangler.jsonc`, and `SERVER_NAME` in `src/server.ts`.
-2. Point `src/index.ts` and `src/worker.ts` at the provider ID in [Alter's 130+ integrations](https://alterauth.com/integrations/) (`createAlterCaller(..., "<provider>", SERVER_NAME)` and `provider: "<provider>"`).
-3. Keep `src/alter.ts`, `src/hosted.ts`, `src/media.ts` (for servers that attach media), `tests/hosted.test.ts`, and `tests/tool-rules.test.ts` identical to the other servers. Every server carries an identical copy so each publishes independently; `pnpm test` (`scripts/check-shared.mjs`) fails if any copy drifts or is missing.
-4. Write the tools in `src/server.ts`. Each calls the provider's official API through `caller.proxy` — never with a provider token of its own — handles `outcome.kind === "pending"` with `describePending(...)`, and keeps tool descriptions honest about what is held for approval and what the tool cannot do.
-5. Add unit tests (`tests/server.test.ts`) for every tool against a fake Alter client, plus a renderer case in `packages/slack-approvals/src/render.ts` if held writes should show formatted previews in Slack.
-6. Add the server and its tools to the Servers catalog in [README.md](README.md#servers) and run `pnpm install && pnpm typecheck && pnpm test && pnpm build`.
+1. Keep `src/alter.ts`, `src/hosted.ts`, `src/media.ts` (for servers that attach media), `tests/hosted.test.ts`, and `tests/tool-rules.test.ts` identical to the other servers. Every server carries a copy so each publishes independently; `pnpm test` (`scripts/check-shared.mjs`) fails if one drifts or is missing.
+2. Keep tool descriptions honest about what is held for approval and what the tool cannot do, and test every tool against a fake Alter client in `tests/server.test.ts`.
+3. In the README's policy, name the operations that must be held rather than relying on a family alone, and check each one with `alter policy simulate`.
+4. Add a renderer case in `packages/slack-approvals/src/render.ts` if held writes should show formatted previews in Slack.
+5. Add the server to the lists in [README.md](README.md#servers), and to the return URLs in [docs/deploy-hosted.md](docs/deploy-hosted.md#4-register-every-servers-return-url).
 
 `pnpm test` holds every server to the same rules MCP directories and trust indexes check:
 
@@ -36,7 +31,3 @@ Copy the server closest to what you need (`packages/github-mcp` for REST APIs, `
 - `package.json` names, describes, licenses, and sets `mcpName` on the package, and `server.json` matches it for the Official MCP Registry;
 - the package README carries the **Built with Alter** badge and link;
 - the root `README.md` catalog lists the server with its exact set of tools.
-
-### In your own codebase
-
-The pattern needs no code from this repository. Give your MCP server an Alter agent key and send each provider request through the Alter SDK (`agent.proxyRequest` in TypeScript, `agent.proxy_request` in Python): Alter holds the credential, applies your policies, holds what needs approval, and records every call. See [Build a multi-user server](https://docs.alterauth.com/guides/build-a-multi-user-server) or let the [Alter MCP server](https://docs.alterauth.com/mcp) guide your AI client.
