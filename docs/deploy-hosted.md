@@ -11,7 +11,7 @@ You need Node 22.12 or later, an [Alter](https://portal.alterauth.com) account, 
 ```bash
 git clone https://github.com/AlterAIDev/multi-user-mcp-servers.git
 cd multi-user-mcp-servers
-corepack enable && pnpm install
+npm install -g pnpm && pnpm install
 
 npm install -g @alter-ai/cli && alter auth login       # approve it in the browser
 (cd packages/gmail-mcp && npx wrangler login)          # any package: wrangler is installed in each

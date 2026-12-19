@@ -114,7 +114,7 @@ These 13 servers are examples of one reusable pattern: an MCP server that holds 
 
 ```bash
 git clone https://github.com/AlterAIDev/multi-user-mcp-servers.git && cd multi-user-mcp-servers
-corepack enable && pnpm install
+npm install -g pnpm && pnpm install
 
 pnpm new-server asana --name Asana --api https://app.asana.com/api/1.0 --scopes default
 ```
