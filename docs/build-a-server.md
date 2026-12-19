@@ -33,7 +33,7 @@ If the provider isn't in `list-catalog`, its users connect with an API key rathe
 ```bash
 git clone https://github.com/AlterAIDev/multi-user-mcp-servers.git
 cd multi-user-mcp-servers
-corepack enable && pnpm install
+npm install -g pnpm && pnpm install
 
 pnpm new-server asana --name Asana --api https://app.asana.com/api/1.0 --scopes default
 pnpm install && pnpm --filter ./packages/asana-mcp test
