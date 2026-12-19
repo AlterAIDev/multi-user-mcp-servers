@@ -40,7 +40,7 @@ You need an Alter account and the [`alter` CLI](https://docs.alterauth.com/refer
 
 **1. An Alter app with an identity provider** (Alter Accounts, Auth0, Clerk, Okta, WorkOS, Entra ID, or another OIDC provider). See [identity providers](https://docs.alterauth.com/admin/identity-provider) or the [identity provider quickstart](https://github.com/AlterAIDev/multi-user-mcp-servers/blob/main/docs/idp-quickstart.md).
 
-**2. HubSpot as a provider.** Create a HubSpot OAuth app via the HubSpot CLI (see [HubSpot provider setup](https://docs.alterauth.com/reference/oauth-providers/hubspot)), add Alter's redirect URI, and add HubSpot (`hubspot`) to your Alter app with scopes:
+**2. HubSpot as a provider.** Create a HubSpot OAuth app via the HubSpot CLI (see [HubSpot provider setup](https://docs.alterauth.com/reference/oauth-providers/hubspot)), add Alter's redirect URI (`https://backend.alterauth.com/sdk/oauth/connect/callback`), and add HubSpot (`hubspot`) to your Alter app with scopes:
 
 - `crm.objects.contacts.read`, `crm.objects.contacts.write`
 - `crm.objects.companies.read`, `crm.objects.companies.write`
@@ -77,7 +77,7 @@ echo '{"when": {"family": ["delete"]}, "effect": "deny"}' | \
 claude mcp add hubspot --env ALTER_AGENT_API_KEY=<agent key> -- npx -y @alter-ai/hubspot-mcp
 ```
 
-Until the first npm release, build from source (`pnpm install && pnpm build` at the repository root) and run `node packages/hubspot-mcp/dist/index.js`.
+To run it from source instead, run `pnpm install && pnpm build` at the repository root and use `node <path to the repository>/packages/hubspot-mcp/dist/index.js` as the command.
 
 ## Host on Cloudflare (remote, multi-user MCP)
 

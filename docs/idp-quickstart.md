@@ -9,6 +9,9 @@ Pick one:
 | Best for | A public launch, a demo, or a team with no identity provider yet | A company that already signs people in with Okta, Entra ID, Auth0, WorkOS or Clerk |
 | Setup | A few clicks in the Alter portal, nothing at a third party | An OIDC application at the provider, then its issuer, client ID and secret in Alter |
 | Who can sign in | Anyone with a Google account (or email), or only people you invite or listed domains | Your provider's directory |
+| Gmail, Calendar and Drive servers | Sign in with Google and it works | Each person's address at your provider must be their Google account's address |
+
+**The Google servers use only the Google account a person signed in with.** Someone who signs in as `alice@acme.com` can connect only the Google account `alice@acme.com`; any other is refused. The other servers connect whichever account the person picks.
 
 Whichever you pick, finish with [the hosted deployment checklist](deploy-hosted.md): every server's return URL must be registered on the app before anyone can sign in.
 
@@ -40,7 +43,7 @@ In short:
 1. In [manage.auth0.com](https://manage.auth0.com), **Applications → Applications → Create Application**, name it `Alter MCP`, type **Regular Web Application**. Note the tenant's issuer URL (the guide shows its format).
 2. Under **Allowed Callback URLs**, register **both** callback URLs the guide prints (Alter's sign-in callback and its Wallet callback), and the logout URL it prints under **Allowed Logout URLs**. Save.
 3. Run the guide's `next_command`. It opens the Alter portal, where you type the client ID and secret, so neither passes through your terminal.
-4. For a two-person isolation test, create two users (**User Management → Users**), e.g. `alice@demo.local` and `bob@demo.local`.
+4. For a two-person isolation test, create two users (**User Management → Users**) with the addresses of two real Google accounts you can sign in to. Made-up addresses can sign in, but cannot connect an account on the Gmail, Calendar or Drive servers.
 
 ## Option C: Okta free developer edition (about 5 minutes)
 
@@ -49,7 +52,7 @@ alter identity-providers setup-guide --idp okta --output table
 ```
 
 1. In the Okta Admin Console, **Applications → Applications → Create App Integration**, choose **OIDC - OpenID Connect** and **Web Application**.
-2. Register **both** callback URLs the guide prints under **Sign-in redirect URIs**, and its logout URL under **Sign-out redirect URIs**. Assign two test users, or **Everyone** in a dev org. Save.
+2. Register **both** callback URLs the guide prints under **Sign-in redirect URIs**, and its logout URL under **Sign-out redirect URIs**. Assign two test users, or **Everyone** in a dev org. Save. To test the Gmail, Calendar or Drive servers, give them the addresses of real Google accounts.
 3. Run the guide's `next_command` and type the client ID and secret in the Alter portal.
 
 For Clerk, WorkOS or any other OIDC provider, run the same command with `--idp clerk`, `--idp workos` or `--idp custom_oidc`. Reference: [Connecting an identity provider](https://docs.alterauth.com/admin/identity-provider).

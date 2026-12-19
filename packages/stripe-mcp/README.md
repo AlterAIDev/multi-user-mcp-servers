@@ -33,7 +33,7 @@ Unlike personal inbox servers, Stripe accounts are typically shared across finan
 
 1. **Alice** (Support) and **Bob** (Finance) sign in through your company OIDC IdP to the same Worker URL.
 2. Alice looks up a customer's `payment_intent` and asks the agent to issue a $25 refund (`create_refund`).
-3. Alter intercepts `POST /v1/refunds` (`payment` family) before anything reaches Stripe and posts the exact refund details (`payment_intent`, `amount`, `reason`) to [`slack-approvals`](../slack-approvals) (or the Alter Wallet) where **Bob** clicks **Approve**.
+3. Alter intercepts `POST /v1/refunds` before anything reaches Stripe and posts the exact refund details (`payment_intent`, `amount`, `reason`) to [`slack-approvals`](../slack-approvals) (or the Alter Wallet) where **Bob** clicks **Approve**.
 4. Alter executes the exact held refund once and records both Alice (requester) and Bob (approver) in the audit log.
 
 ## Set up
@@ -42,7 +42,7 @@ You need an Alter account and the [`alter` CLI](https://docs.alterauth.com/refer
 
 **1. An Alter app with an identity provider** (Alter Accounts, Auth0, Clerk, Okta, WorkOS, Entra ID, or another OIDC provider). See [identity providers](https://docs.alterauth.com/admin/identity-provider) or the [identity provider quickstart](https://github.com/AlterAIDev/multi-user-mcp-servers/blob/main/docs/idp-quickstart.md).
 
-**2. Stripe as a provider.** Enable **Onboard accounts with OAuth** in [Stripe Connect OAuth Settings](https://dashboard.stripe.com/settings/connect/onboarding-options/oauth), add Alter's redirect URI, and add Stripe (`stripe`) to your Alter app with scope `read_write`. See [Stripe provider setup](https://docs.alterauth.com/reference/oauth-providers/stripe).
+**2. Stripe as a provider.** Enable **Onboard accounts with OAuth** in [Stripe Connect OAuth Settings](https://dashboard.stripe.com/settings/connect/onboarding-options/oauth), add Alter's redirect URI (`https://backend.alterauth.com/sdk/oauth/connect/callback`), and add Stripe (`stripe`) to your Alter app with scope `read_write`. See [Stripe provider setup](https://docs.alterauth.com/reference/oauth-providers/stripe).
 
 **3. An agent.** The key is printed once, in the `api_key` field:
 
@@ -58,10 +58,10 @@ alter agents create --app <app-id> --name stripe-agent \
 alter connect create --provider stripe --user-token "$USER_JWT" --agent stripe-agent --output json
 ```
 
-**5. Recommended policy.** Allow balance/customer/invoice/subscription reads, require human approval on every `payment` operation (`create_refund`, `send_invoice`, `create_invoice`, `create_customer`), and block every `delete` operation (voiding invoices, deleting customers, cancelling subscriptions):
+**5. Recommended policy.** Allow balance/customer/invoice/subscription reads, require human approval on every operation that moves money (`payment`) and on each of this server's writes by name (`create_refund`, `send_invoice`, `create_invoice`, `create_customer`), and block every `delete` operation (voiding invoices, deleting customers, cancelling subscriptions):
 
 ```bash
-echo '{"effect": "require_approval", "when": {"match": {"families": ["payment"]}}, "approval": {"channels": ["email"], "expires_in_seconds": 86400}}' | \
+echo '{"effect": "require_approval", "when": {"match": {"families": ["payment"], "operations": ["PostCustomers", "PostInvoices", "PostInvoicesInvoiceSend", "PostRefunds"]}}, "approval": {"channels": ["email"], "expires_in_seconds": 86400}}' | \
   alter policy rules create --app <app-id> --agent <agent-id> --type require_approval --body - --name "Approve every Stripe payment action"
 
 echo '{"when": {"family": ["delete"]}, "effect": "deny"}' | \
@@ -74,7 +74,7 @@ echo '{"when": {"family": ["delete"]}, "effect": "deny"}' | \
 claude mcp add stripe --env ALTER_AGENT_API_KEY=<agent key> -- npx -y @alter-ai/stripe-mcp
 ```
 
-Until the first npm release, build from source (`pnpm install && pnpm build` at the repository root) and run `node packages/stripe-mcp/dist/index.js`.
+To run it from source instead, run `pnpm install && pnpm build` at the repository root and use `node <path to the repository>/packages/stripe-mcp/dist/index.js` as the command.
 
 ## Host on Cloudflare (remote, multi-user MCP)
 
@@ -129,6 +129,8 @@ echo '{"effect": "require_approval", "when": {"agent_id": "<agent-id>", "match":
   alter policy rules create --app <app-id> --user <refunds-user-id> --type require_approval --body - --name "Approve refunds over 50.00"
 ```
 
+The approval names its approver because a stored API key, unlike an OAuth connection, has no default one: Alter refuses to save the rule without `approvers`.
+
 `create_refund` always sends an amount: for a full refund it first reads what is left on the payment, so the rule can judge it and the approver sees the figure. The limit applies to each refund, not to their total.
 
 To try it with two Stripe test accounts, fill each one with sample payments using [`scripts/seed-demo.mjs`](scripts/seed-demo.mjs).
@@ -144,7 +146,7 @@ To try it with two Stripe test accounts, fill each one with sample payments usin
 
 ## FAQ
 
-**Can the agent issue a refund or send an invoice without human review?** No. Under the recommended policy, Alter holds every `payment` operation server-side and executes the exact held form payload only after a named approver signs off.
+**Can the agent issue a refund or send an invoice without human review?** No. Under the recommended policy, Alter holds refunds, invoices and customer creates server-side and executes the exact held request only after its approver signs off.
 
 ## Enterprise / Company IdP
 

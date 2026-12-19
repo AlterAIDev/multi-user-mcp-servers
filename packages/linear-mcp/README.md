@@ -38,7 +38,7 @@ You need an Alter account and the [`alter` CLI](https://docs.alterauth.com/refer
 
 **1. An Alter app with an identity provider** (Alter Accounts, Auth0, Clerk, Okta, WorkOS, Entra ID, or another OIDC provider). See [identity providers](https://docs.alterauth.com/admin/identity-provider) or the [identity provider quickstart](https://github.com/AlterAIDev/multi-user-mcp-servers/blob/main/docs/idp-quickstart.md).
 
-**2. Linear as a provider.** Create a Linear OAuth app under [Linear API Settings](https://linear.app/settings/api/applications/new), add Alter's redirect URI, and add Linear (`linear`) to your Alter app with scopes `read`, `write`, `issues:create`, and `comments:create`. See [Linear provider setup](https://docs.alterauth.com/reference/oauth-providers/linear).
+**2. Linear as a provider.** Create a Linear OAuth app under [Linear API Settings](https://linear.app/settings/api/applications/new), add Alter's redirect URI (`https://backend.alterauth.com/sdk/oauth/connect/callback`), and add Linear (`linear`) to your Alter app with scopes `read`, `write`, `issues:create`, and `comments:create`. See [Linear provider setup](https://docs.alterauth.com/reference/oauth-providers/linear).
 
 **3. An agent.** The key is printed once, in the `api_key` field:
 
@@ -54,10 +54,10 @@ alter agents create --app <app-id> --name linear-agent \
 alter connect create --provider linear --user-token "$USER_JWT" --agent linear-agent --output json
 ```
 
-**5. Recommended policy.** Alter inspects each Linear GraphQL root field (`query.*` = `read`, `mutation.issueCreate` / `mutation.commentCreate` = `send`, and `mutation.issueUpdate` includes `delete, send, write` because Linear allows trashing via update). Hold `send` for human approval and explicitly deny hard deletes/archives so `update_issue` stays approvable rather than blocked:
+**5. Recommended policy.** Alter inspects each Linear GraphQL root field (`query.*` = `read`, `mutation.issueCreate` = `write`, `mutation.commentCreate` includes `send`, and `mutation.issueUpdate` includes `delete, send, write` because Linear allows trashing via update). Hold `send` and `mutation.issueCreate` for human approval and explicitly deny hard deletes/archives so `update_issue` stays approvable rather than blocked:
 
 ```bash
-echo '{"effect": "require_approval", "when": {"match": {"families": ["send"]}}, "approval": {"channels": ["email"], "expires_in_seconds": 86400}}' | \
+echo '{"effect": "require_approval", "when": {"match": {"families": ["send"], "operations": ["mutation.issueCreate"]}}, "approval": {"channels": ["email"], "expires_in_seconds": 86400}}' | \
   alter policy rules create --app <app-id> --agent <agent-id> --type require_approval --body - --name "Approve Linear issue writes and comments"
 
 echo '{"when": {"operation": ["mutation.issueDelete", "mutation.issueArchive"]}, "effect": "deny"}' | \
@@ -70,7 +70,7 @@ echo '{"when": {"operation": ["mutation.issueDelete", "mutation.issueArchive"]},
 claude mcp add linear --env ALTER_AGENT_API_KEY=<agent key> -- npx -y @alter-ai/linear-mcp
 ```
 
-Until the first npm release, build from source (`pnpm install && pnpm build` at the repository root) and run `node packages/linear-mcp/dist/index.js`.
+To run it from source instead, run `pnpm install && pnpm build` at the repository root and use `node <path to the repository>/packages/linear-mcp/dist/index.js` as the command.
 
 ## Host on Cloudflare (remote, multi-user MCP)
 

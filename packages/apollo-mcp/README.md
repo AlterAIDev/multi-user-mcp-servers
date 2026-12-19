@@ -44,7 +44,7 @@ Each person connects their own Apollo login, so one hosted Worker (`https://alte
 
 1. **Alice** and **Bob** sign in through your company OIDC IdP to the same Worker URL. Each connects their own Apollo account once.
 2. Alice's agent finds a prospect with `search_people` (free), saves them with `create_contact`, and moves them to Approaching with `update_contact_stages`, all in Alice's Apollo account.
-3. Alice's agent asks for the prospect's email with `enrich_person`. Alter classifies `POST /people/match` as a `payment` operation and holds it; Alice approves in the Alter Wallet (or in Slack with [`slack-approvals`](../slack-approvals)) before any credit is spent.
+3. Alice's agent asks for the prospect's email with `enrich_person`. Alter holds `POST /people/match` (the `people-enrichment` operation); Alice approves in the Alter Wallet (or in Slack with [`slack-approvals`](../slack-approvals)) before any credit is spent.
 4. Every call, approved or not, is in Alter's audit log with Alice, the agent and the tool.
 
 ## Set up
@@ -53,7 +53,7 @@ You need an Alter account and the [`alter` CLI](https://docs.alterauth.com/refer
 
 **1. An Alter app with an identity provider** (Alter Accounts, Auth0, Clerk, Okta, WorkOS, Entra ID, or another OIDC provider). See [identity providers](https://docs.alterauth.com/admin/identity-provider) or the [identity provider quickstart](https://github.com/AlterAIDev/multi-user-mcp-servers/blob/main/docs/idp-quickstart.md).
 
-**2. Apollo as a provider.** In Apollo, open **Settings → Integrations → API Keys → OAuth registration**, add Alter's redirect URI, and select the scopes the tools use:
+**2. Apollo as a provider.** In Apollo, open **Settings → Integrations → API Keys → OAuth registration**, add Alter's redirect URI (`https://backend.alterauth.com/sdk/oauth/connect/callback`), and select the scopes the tools use:
 
 | Scope | Used by |
 |---|---|
@@ -84,23 +84,28 @@ alter agents create --app <app-id> --name apollo-agent \
 alter connect create --provider apollo --user-token "$USER_JWT" --agent apollo-agent --output json
 ```
 
-**5. Recommended policy.** Allow CRM reads and writes, hold every credit-spending call (`payment` operations, such as people enrichment) for approval, and block every `delete` operation:
+**5. Recommended policy.** Allow exactly the operations this server's tools use, and hold people enrichment, the one that spends credits, for approval. Everything else in Apollo's API, deletes and bulk enrichment included, is refused:
 
 ```bash
-echo '{"effect": "require_approval", "when": {"match": {"families": ["payment"]}}, "approval": {"channels": ["email"], "expires_in_seconds": 86400}}' | \
-  alter policy rules create --app <app-id> --agent <agent-id> --type require_approval --body - --name "Approve every Apollo credit spend"
+echo '{"operations": ["apollo:people-api-search", "search-for-contacts", "view-a-contact", "create-a-contact", "update-a-contact", "list-contact-stages", "update-contact-stage", "apollo:search-for-accounts", "apollo:get_accounts{id}", "create-an-account", "update-an-account", "apollo:get-a-list-of-all-lists", "apollo:add-records-to-a-list", "apollo:remove-records-from-a-list", "apollo:get-a-list-of-all-custom-fields", "search-tasks", "create-a-task", "get-current-user-profile", "list-all-deals", "create-deal", "update-deal", "people-enrichment"]}' | \
+  alter policy rules create --app <app-id> --agent <agent-id> --type operation_allowlist --body - --name "Only what the Apollo server uses"
 
-echo '{"when": {"family": ["delete"]}, "effect": "deny"}' | \
-  alter policy rules create --app <app-id> --agent <agent-id> --body - --name "Block Apollo deletes"
+echo '{"mode": "allow", "provider": "apollo", "operations": ["apollo:people-api-search", "apollo:search-for-accounts", "apollo:get_accounts{id}", "apollo:get-a-list-of-all-lists", "apollo:get-a-list-of-all-custom-fields", "apollo:add-records-to-a-list", "apollo:remove-records-from-a-list"], "caller_type": "agent", "caller_id": "<agent-id>", "expires_at": "<a date within a year, e.g. 2027-12-01T00:00:00Z>", "reason": "People search, account reads and list changes by the Apollo MCP server"}' | \
+  alter policy rules create --app <app-id> --agent <agent-id> --type credential_minting --body - --yes --name "Apollo: operations Alter has not reviewed"
+
+echo '{"effect": "require_approval", "when": {"match": {"operations": ["people-enrichment"]}}, "approval": {"channels": ["email"], "expires_in_seconds": 86400}}' | \
+  alter policy rules create --app <app-id> --agent <agent-id> --type require_approval --body - --name "Approve every Apollo credit spend"
 ```
+
+The second rule is there because seven of these operations (the names starting with `apollo:`) are ones Alter has [not reviewed](https://docs.alterauth.com/concepts/policies#unreviewed-operations), and Alter refuses those under any operation or family rule until you name them. The first two rules need an organization admin, and the second expires: renew it before its `expires_at`, or people search, account reads and list tools stop working.
 
 **6. Connect your MCP client.**
 
-```bash
-claude mcp add apollo --env ALTER_AGENT_API_KEY=<agent key> -- npx -y @alter-ai/apollo-mcp
-```
+This server is not on npm yet, so run it from source: `pnpm install && pnpm build` at the repository root, then
 
-Until the first npm release, build from source (`pnpm install && pnpm build` at the repository root) and run `node packages/apollo-mcp/dist/index.js`.
+```bash
+claude mcp add apollo --env ALTER_AGENT_API_KEY=<agent key> -- node <path to the repository>/packages/apollo-mcp/dist/index.js
+```
 
 ## Host on Cloudflare (remote, multi-user MCP)
 
@@ -135,7 +140,7 @@ Then connect clients to `https://alter-apollo-mcp.<your-subdomain>.workers.dev/m
 
 ## FAQ
 
-**Can the agent spend Apollo credits without asking?** Not under the recommended policy: Alter holds every `payment` operation, including people enrichment, until the person approves, and runs exactly the request they saw. `search_people` and every CRM read and write spend no credits.
+**Can the agent spend Apollo credits without asking?** Not under the recommended policy: Alter holds people enrichment until the person approves, and runs exactly the request they saw. Bulk enrichment is refused. `search_people` and every CRM read and write spend no credits.
 
 **Whose Apollo account does a hosted call use?** The signed-in person's own connection, pinned to their token at sign-in. One person's agent cannot read or change another person's Apollo data through this server.
 

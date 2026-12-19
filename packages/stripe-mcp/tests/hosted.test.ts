@@ -854,10 +854,11 @@ test("Alter access: Connect returns to the Worker, narrows the delegation, reads
   Agent.prototype.revokeDelegation = async function (grantId: string) {
     revoked.push(grantId);
   } as typeof originals.revokeDelegation;
-  let refuse = false;
+  // The error code Alter refuses the next Connect session with, if any.
+  let refuse: string | null = null;
   App.prototype.createConnectSession = async function (options: unknown) {
     sessions.push(options);
-    if (refuse) throw Object.assign(new Error("Alter rejected the request"), { details: { error: "invalid_scope_constraint" } });
+    if (refuse) throw Object.assign(new Error("Alter rejected the request"), { details: { error: refuse } });
     return { connectUrl: "https://connect.example.com/s", sessionToken: "connect_session_1" } as never;
   } as typeof originals.createConnectSession;
   App.prototype.pollConnectSession = async function (sessionToken: string, options: unknown) {
@@ -900,16 +901,28 @@ test("Alter access: Connect returns to the Worker, narrows the delegation, reads
     assert.deepEqual(await narrowed.outcome("idp-token-ana", "connect_session_1", 5000), { status: "failed", code: null }, "only a well-formed code");
     await assert.rejects(narrowed.outcome("idp-token-ana", "connect_session_1", 5000), /network down/);
 
-    refuse = true;
+    refuse = "invalid_scope_constraint";
     await assert.rejects(narrowed.connect("idp-token-ana", CONNECTED_URL), (error: unknown) => {
       assert.ok(error instanceof ConnectStartError);
       assert.match(error.message, /add these scopes to the google provider in Alter: .*gmail\.readonly/);
       return true;
     });
+    // The agent's allowlist cannot hold the delegation: the operator is told what to allow, not a generic failure.
+    refuse = "agent_allowlist_exceeded";
+    await assert.rejects(narrowed.connect("idp-token-ana", CONNECTED_URL), (error: unknown) => {
+      assert.ok(error instanceof ConnectStartError);
+      assert.match(error.message, /allow this server's agent these google scopes in Alter: .*gmail\.readonly/);
+      return true;
+    });
     await narrowed.close();
 
-    refuse = false;
     const plain = alterAccess(env, "github");
+    await assert.rejects(plain.connect("idp-token-ana", CONNECTED_URL), (error: unknown) => {
+      assert.ok(error instanceof ConnectStartError);
+      assert.match(error.message, /allow this server's agent every scope of the github provider in Alter/);
+      return true;
+    });
+    refuse = null;
     await plain.connect("idp-token-ana", CONNECTED_URL);
     assert.ok(!("scopeConstraint" in (sessions.at(-1) as object)), "no narrowing unless the server asks for it");
     await plain.close();

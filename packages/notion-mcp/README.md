@@ -35,7 +35,7 @@ You need an Alter account and the [`alter` CLI](https://docs.alterauth.com/refer
 
 **1. An Alter app with an identity provider** (Alter Accounts, Auth0, Clerk, Okta, WorkOS, Entra ID, or another OIDC provider), so you can delegate your Notion to an agent. See [identity providers](https://docs.alterauth.com/admin/identity-provider) or the [identity provider quickstart](https://github.com/AlterAIDev/multi-user-mcp-servers/blob/main/docs/idp-quickstart.md).
 
-**2. Notion as a provider.** In the [Notion developer portal](https://app.notion.com/developers), create a public connection, add Alter's redirect URI, choose its capabilities (for these tools: read content, update content, insert content, read comments, insert comments), and copy the OAuth client ID and secret into your Alter app. See [Notion provider setup](https://docs.alterauth.com/reference/oauth-providers/notion).
+**2. Notion as a provider.** In the [Notion developer portal](https://app.notion.com/developers), create a public connection, add Alter's redirect URI (`https://backend.alterauth.com/sdk/oauth/connect/callback`), choose its capabilities (for these tools: read content, update content, insert content, read comments, insert comments), and copy the OAuth client ID and secret into your Alter app. See [Notion provider setup](https://docs.alterauth.com/reference/oauth-providers/notion).
 
 **3. An agent.** Because Notion grants carry no scopes, the agent's Notion entry needs only one placeholder value. The key is printed once, in the `api_key` field:
 
@@ -50,10 +50,10 @@ alter agents create --app <app-id> --name notion-agent \
 alter connect create --provider notion --user-token "$USER_JWT" --agent notion-agent --output json
 ```
 
-**5. Policies.** Hold deletes and moves for your approval. A trashed page can be restored, but you should see each one first:
+**5. Policies.** Hold deletes and moves for approval. A trashed page can be restored, but you should see each one first. With no `approvers` listed, the person who connected the account approves:
 
 ```bash
-echo '{"effect": "require_approval", "when": {"match": {"families": ["delete", "admin"]}}, "approval": {"approvers": ["you@example.com"], "channels": ["email"], "expires_in_seconds": 86400}}' | \
+echo '{"effect": "require_approval", "when": {"match": {"families": ["delete", "admin"]}}, "approval": {"channels": ["email"], "expires_in_seconds": 86400}}' | \
   alter policy rules create --app <app-id> --agent <agent-id> --type require_approval --body - --name "Approve deletes and moves"
 ```
 
@@ -62,7 +62,7 @@ To forbid deletes outright instead, use a deny rule: `{"when": {"family": ["dele
 Notion treats creating a page, adding Markdown and commenting as operations that can notify people, so Alter classifies them as `send`. To review each one before it happens, also hold sends; every new page, appended text and comment then waits for approval, while reads, `update_page` and `edit_page` do not:
 
 ```bash
-echo '{"effect": "require_approval", "when": {"match": {"families": ["send"]}}, "approval": {"approvers": ["you@example.com"], "channels": ["email"], "expires_in_seconds": 86400}}' | \
+echo '{"effect": "require_approval", "when": {"match": {"families": ["send"]}}, "approval": {"channels": ["email"], "expires_in_seconds": 86400}}' | \
   alter policy rules create --app <app-id> --agent <agent-id> --type require_approval --body - --name "Approve new pages and comments"
 ```
 
@@ -88,7 +88,7 @@ Other clients (`mcpServers` in the client's config file):
 }
 ```
 
-Until the first npm release, build from source (`pnpm install && pnpm build` at the repository root) and use `node packages/notion-mcp/dist/index.js` as the command.
+To run it from source instead, run `pnpm install && pnpm build` at the repository root and use `node <path to the repository>/packages/notion-mcp/dist/index.js` as the command.
 
 ## Example: a GTM hypothesis tracker
 
@@ -109,7 +109,7 @@ What happens when someone connects a client:
 3. The Worker checks they are on `ALLOWED_USERS`, then asks Alter, with their identity-provider token, for their own Notion connection delegated to this server's agent. If they have none yet, the same tab goes to Alter Connect, where they connect it once, delegated to the agent, and comes back to the Worker. The Worker accepts the new connection only in the browser that signed in.
 4. The client gets a token for this server bound to that one connection. Every tool call uses it, so nobody can reach another person's Notion. Tokens are stored hashed in Workers KV.
 
-This is the MCP standard's authorization flow, so it works the same in any MCP client that supports remote servers, not only Claude. [How sign-in works](https://github.com/AlterAIDev/multi-user-mcp-servers#how-sign-in-works-on-a-hosted-server) shows each step and what the client, the server, Alter and your identity provider each see: the client never sees your password, your identity-provider token or the provider credential.
+This is the MCP standard's authorization flow, so it works the same in any MCP client that supports remote servers, not only Claude. [How sign-in works](https://github.com/AlterAIDev/multi-user-mcp-servers/blob/main/docs/hosted-sign-in.md) shows each step and what the client, the server, Alter and your identity provider each see: the client never sees your password, your identity-provider token or the provider credential.
 
 One agent serves everyone: its rules (for example "approve every send") apply to all of them, and each person's own rules in Alter apply on top.
 
