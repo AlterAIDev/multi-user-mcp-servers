@@ -73,7 +73,7 @@ echo '{"when": {"family": ["delete", "admin"]}, "effect": "deny"}' | \
 claude mcp add github --env ALTER_AGENT_API_KEY=<agent key> -- npx -y @alter-ai/github-mcp
 ```
 
-Until the first npm release, build from source (`pnpm install && pnpm build` at the repository root) and run `node packages/github-mcp/dist/index.js`.
+To run it from source instead, run `pnpm install && pnpm build` at the repository root and use `node <path to the repository>/packages/github-mcp/dist/index.js` as the command.
 
 ## Host on Cloudflare (remote, multi-user MCP)
 

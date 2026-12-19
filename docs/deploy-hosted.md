@@ -4,6 +4,21 @@ Every step to run the servers in this repository as hosted, multi-user Cloudflar
 
 The steps that are easy to skip are 4 and 5. A server whose return URL is not registered deploys, answers every health check, and still turns away every sign-in with "This server is not set up for sign-in yet". Step 7 catches it.
 
+## Before you start
+
+You need Node 22.12 or later, an [Alter](https://portal.alterauth.com) account, and a [Cloudflare](https://dash.cloudflare.com/sign-up) account (the free plan is enough to try it).
+
+```bash
+git clone https://github.com/AlterAIDev/multi-user-mcp-servers.git
+cd multi-user-mcp-servers
+corepack enable && pnpm install
+
+npm install -g @alter-ai/cli && alter auth login       # approve it in the browser
+(cd packages/gmail-mcp && npx wrangler login)          # any package: wrangler is installed in each
+```
+
+Each Worker is served at `https://alter-<server>-mcp.<your-subdomain>.workers.dev`. The subdomain belongs to your Cloudflare account: wrangler offers to register one on your first deploy, and the Cloudflare dashboard shows it under **Workers & Pages**. The steps below call it `<your-subdomain>`, and your Alter app's id (`alter apps list`) `<app-id>`.
+
 ## 1. An identity provider on the Alter app
 
 People sign in to every hosted server through the app's identity provider.

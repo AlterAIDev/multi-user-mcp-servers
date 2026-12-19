@@ -54,10 +54,10 @@ alter agents create --app <app-id> --name linear-agent \
 alter connect create --provider linear --user-token "$USER_JWT" --agent linear-agent --output json
 ```
 
-**5. Recommended policy.** Alter inspects each Linear GraphQL root field (`query.*` = `read`, `mutation.issueCreate` / `mutation.commentCreate` = `send`, and `mutation.issueUpdate` includes `delete, send, write` because Linear allows trashing via update). Hold `send` for human approval and explicitly deny hard deletes/archives so `update_issue` stays approvable rather than blocked:
+**5. Recommended policy.** Alter inspects each Linear GraphQL root field (`query.*` = `read`, `mutation.issueCreate` = `write`, `mutation.commentCreate` includes `send`, and `mutation.issueUpdate` includes `delete, send, write` because Linear allows trashing via update). Hold `send` and `mutation.issueCreate` for human approval and explicitly deny hard deletes/archives so `update_issue` stays approvable rather than blocked:
 
 ```bash
-echo '{"effect": "require_approval", "when": {"match": {"families": ["send"]}}, "approval": {"channels": ["email"], "expires_in_seconds": 86400}}' | \
+echo '{"effect": "require_approval", "when": {"match": {"families": ["send"], "operations": ["mutation.issueCreate"]}}, "approval": {"channels": ["email"], "expires_in_seconds": 86400}}' | \
   alter policy rules create --app <app-id> --agent <agent-id> --type require_approval --body - --name "Approve Linear issue writes and comments"
 
 echo '{"when": {"operation": ["mutation.issueDelete", "mutation.issueArchive"]}, "effect": "deny"}' | \
@@ -70,7 +70,7 @@ echo '{"when": {"operation": ["mutation.issueDelete", "mutation.issueArchive"]},
 claude mcp add linear --env ALTER_AGENT_API_KEY=<agent key> -- npx -y @alter-ai/linear-mcp
 ```
 
-Until the first npm release, build from source (`pnpm install && pnpm build` at the repository root) and run `node packages/linear-mcp/dist/index.js`.
+To run it from source instead, run `pnpm install && pnpm build` at the repository root and use `node <path to the repository>/packages/linear-mcp/dist/index.js` as the command.
 
 ## Host on Cloudflare (remote, multi-user MCP)
 

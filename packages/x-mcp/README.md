@@ -57,10 +57,10 @@ alter agents create --app <app-id> --name x-agent \
 alter connect create --provider twitter --user-token "$USER_JWT" --agent x-agent --output json
 ```
 
-**5. Policies.** Hold posts, likes and reposts for approval for up to 24 hours, and block deletes. Alter classifies posting as a `send` operation, and likes, reposts and media uploads as `write`. An upload is not visible to anyone until the post carrying it is published, so the rule holds posts and names the like and repost operations rather than holding every `write` (which would stop each upload piece for approval):
+**5. Policies.** Hold posts, likes and reposts for approval for up to 24 hours, and block deletes. Alter classifies posting as a `send` operation, and likes, reposts and media uploads as `write`. An upload is not visible to anyone until the post carrying it is published, so the rule holds posts and names the like and repost operations rather than holding every `write` (which would stop each upload piece for approval). With no `approvers` listed, the person who connected the account approves:
 
 ```bash
-echo '{"effect": "require_approval", "when": {"match": {"families": ["send"], "operations": ["likePost", "repostPost"]}}, "approval": {"approvers": ["you@example.com"], "channels": ["email"], "expires_in_seconds": 86400}}' | \
+echo '{"effect": "require_approval", "when": {"match": {"families": ["send"], "operations": ["likePost", "repostPost"]}}, "approval": {"channels": ["email"], "expires_in_seconds": 86400}}' | \
   alter policy rules create --app <app-id> --agent <agent-id> --type require_approval --body - --name "Approve every post, like and repost"
 
 echo '{"when": {"family": ["delete"]}, "effect": "deny"}' | \
@@ -89,7 +89,7 @@ Other clients (`mcpServers` in the client's config file):
 }
 ```
 
-Until the first npm release, build from source (`pnpm install && pnpm build` at the repository root) and use `node packages/x-mcp/dist/index.js` as the command.
+To run it from source instead, run `pnpm install && pnpm build` at the repository root and use `node <path to the repository>/packages/x-mcp/dist/index.js` as the command.
 
 ## Host on Cloudflare (remote, multi-user MCP)
 
@@ -102,7 +102,7 @@ What happens when someone connects a client:
 3. The Worker checks they are on `ALLOWED_USERS`, then asks Alter, with their identity-provider token, for their own X account connection delegated to this server's agent. If they have none yet, the same tab goes to Alter Connect, where they connect it once, delegated to the agent, and comes back to the Worker. The Worker accepts the new connection only in the browser that signed in.
 4. The client gets a token for this server bound to that one connection. Every tool call uses it, so nobody can reach another person's X account. Tokens are stored hashed in Workers KV.
 
-This is the MCP standard's authorization flow, so it works the same in any MCP client that supports remote servers, not only Claude. [How sign-in works](https://github.com/AlterAIDev/multi-user-mcp-servers#how-sign-in-works-on-a-hosted-server) shows each step and what the client, the server, Alter and your identity provider each see: the client never sees your password, your identity-provider token or the provider credential.
+This is the MCP standard's authorization flow, so it works the same in any MCP client that supports remote servers, not only Claude. [How sign-in works](https://github.com/AlterAIDev/multi-user-mcp-servers/blob/main/docs/hosted-sign-in.md) shows each step and what the client, the server, Alter and your identity provider each see: the client never sees your password, your identity-provider token or the provider credential.
 
 One agent serves everyone: its rules (for example "approve every send") apply to all of them, and each person's own rules in Alter apply on top.
 

@@ -80,7 +80,7 @@ Claude Code:
 claude mcp add slack --env ALTER_AGENT_API_KEY=<agent key> -- npx -y @alter-ai/slack-mcp
 ```
 
-Until the first npm release, build from source (`pnpm install && pnpm build` at the repository root) and run `node packages/slack-mcp/dist/index.js`.
+To run it from source instead, run `pnpm install && pnpm build` at the repository root and use `node <path to the repository>/packages/slack-mcp/dist/index.js` as the command.
 
 ## Host on Cloudflare (remote, multi-user MCP)
 

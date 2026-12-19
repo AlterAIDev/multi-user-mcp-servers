@@ -63,10 +63,10 @@ alter agents create --app <app-id> --name jira-agent \
 alter connect create --provider atlassian --user-token "$USER_JWT" --agent jira-agent --output json
 ```
 
-**5. Recommended policy.** Allow site/project/issue reads, hold every issue create, update, comment, and transition (`send`) for approval, and block deletes:
+**5. Recommended policy.** Allow site/project/issue reads, hold every issue create, update, comment, and transition for approval, and block deletes. Alter classifies updates and comments as `send`, but creates and transitions as `write`, so the rule names those two:
 
 ```bash
-echo '{"effect": "require_approval", "when": {"match": {"families": ["send"]}}, "approval": {"channels": ["email"], "expires_in_seconds": 86400}}' | \
+echo '{"effect": "require_approval", "when": {"match": {"families": ["send"], "operations": ["createissue", "dotransition"]}}, "approval": {"channels": ["email"], "expires_in_seconds": 86400}}' | \
   alter policy rules create --app <app-id> --agent <agent-id> --type require_approval --body - --name "Approve Jira writes and transitions"
 
 echo '{"when": {"family": ["delete"]}, "effect": "deny"}' | \
@@ -79,7 +79,7 @@ echo '{"when": {"family": ["delete"]}, "effect": "deny"}' | \
 claude mcp add jira --env ALTER_AGENT_API_KEY=<agent key> -- npx -y @alter-ai/jira-mcp
 ```
 
-Until the first npm release, build from source (`pnpm install && pnpm build` at the repository root) and run `node packages/jira-mcp/dist/index.js`.
+To run it from source instead, run `pnpm install && pnpm build` at the repository root and use `node <path to the repository>/packages/jira-mcp/dist/index.js` as the command.
 
 ## Host on Cloudflare (remote, multi-user MCP)
 

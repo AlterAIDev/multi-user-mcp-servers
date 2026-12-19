@@ -88,6 +88,8 @@ echo '{"when": {"family": ["delete"]}, "effect": "deny"}' | \
   alter policy rules create --app <app-id> --agent <agent-id> --body - --name "Block deletes"
 ```
 
+These are a starting point. **Use the rules in each server's README**: providers differ in what counts as a send (creating a Jira issue is a `write`, for example), so those name the exact operations to hold.
+
 Reads run automatically with no prompt fatigue. Approve held actions in the Alter Wallet or in Slack with [`slack-approvals`](packages/slack-approvals). Every call — allowed, held, approved, or denied — is recorded in Alter's per-person audit log.
 
 > **Avoid polling `check_approval` in autonomous agents:** Once approved, Alter runs the exact held request automatically server-side — the agent does not need to stay waiting. Interactive MCP clients should return the approval link to the user and only call `check_approval` when asked in a later turn. For autonomous or background orchestrators, subscribe to Alter's signed lifecycle webhooks (`approval.decided`, `approval.executed`, `approval.failed`, `approval.expired`) via `alter webhooks create` (the same webhook mechanism [`slack-approvals`](packages/slack-approvals) uses) and resume on delivery instead of polling.
@@ -100,7 +102,7 @@ Reads run automatically with no prompt fatigue. Approve held actions in the Alte
 claude mcp add --transport http alter-onboarding https://mcp.alterauth.com/mcp
 ```
 
-**Or run manually:** follow **Set up** in any package README to get an `ALTER_AGENT_API_KEY` (no identity provider yet? See [docs/idp-quickstart.md](docs/idp-quickstart.md)), then connect locally with `npx` (works with all 13 `@alter-ai/*-mcp` packages) or deploy to Cloudflare Workers for your whole team:
+**Or run manually:** follow **Set up** in any package README to get an `ALTER_AGENT_API_KEY` (no identity provider yet? See [docs/idp-quickstart.md](docs/idp-quickstart.md)), then connect locally with `npx` (every `@alter-ai/*-mcp` package except Apollo, which is not on npm yet and [runs from source](packages/apollo-mcp#set-up)) or deploy to Cloudflare Workers for your whole team:
 
 ```bash
 claude mcp add gmail --env ALTER_AGENT_API_KEY=<agent key> -- npx -y @alter-ai/gmail-mcp
@@ -108,36 +110,18 @@ claude mcp add gmail --env ALTER_AGENT_API_KEY=<agent key> -- npx -y @alter-ai/g
 
 ## Build your own MCP server (130+ Alter providers)
 
-These 13 servers are examples of one reusable pattern: an MCP server that holds only an Alter agent key and proxies every call through Alter. You can build a secure, multi-user MCP server for **any of the [130+ providers in Alter](https://alterauth.com/integrations/)** in minutes.
+These 13 servers are examples of one reusable pattern: an MCP server that holds only an Alter agent key and sends every call through Alter. One command starts a multi-user server for **any of the [130+ providers in Alter](https://alterauth.com/integrations/)**:
 
-### Option 1 — Clone a server in this repo (includes local stdio + Cloudflare Workers OAuth 2.1)
+```bash
+git clone https://github.com/AlterAIDev/multi-user-mcp-servers.git && cd multi-user-mcp-servers
+corepack enable && pnpm install
 
-1. **Pick a provider in Alter** from [alterauth.com/integrations](https://alterauth.com/integrations/), add it to your Alter app with your OAuth client and scopes, and create an agent with those scopes.
-2. **Copy the closest existing server** (`packages/github-mcp` for REST APIs, `packages/linear-mcp` for GraphQL):
-   ```bash
-   cp -r packages/github-mcp packages/<provider>-mcp
-   ```
-3. **Point the copied package at your provider:**
-   - Update `package.json` (`name`, `mcpName`, `bin`, `description`), `server.json`, `wrangler.jsonc`, and `SERVER_NAME` in `src/server.ts`.
-   - Set your Alter provider ID in `src/index.ts` (`createAlterCaller(..., "<provider>", SERVER_NAME)`) and `src/worker.ts` (`provider: "<provider>"`).
-   - Leave `src/alter.ts`, `src/hosted.ts`, `tests/hosted.test.ts`, and `tests/tool-rules.test.ts` untouched — they handle zero-token proxying, OAuth 2.1 sign-in, per-user grant isolation, approvals, and directory checks automatically.
-4. **Write your tools in `src/server.ts` using `caller.proxy(...)`** (never handle OAuth tokens directly — Alter injects the signed-in user's token, enforces policy/approvals, and logs the call):
-   ```ts
-   const outcome = await caller.proxy({
-     method: "POST",
-     url: "https://api.example.com/v1/items",
-     json: { title },
-     tool: "create_item",
-     reason: `Create item: ${title}`,
-   });
-   if (outcome.kind === "pending") return ok(describePending(outcome, `creating ${title}`));
-   ```
-   Set all four MCP tool annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) on every tool, and include `check_approval` if any tool writes or sends data.
-5. **Verify:** Add your server to the [Servers](#servers) catalog above and run `pnpm install && pnpm typecheck && pnpm test && pnpm build`.
+pnpm new-server asana --name Asana --api https://app.asana.com/api/1.0 --scopes default
+```
 
-### Option 2 — Build in your own codebase (TypeScript or Python)
+It writes `packages/asana-mcp`: a server that already builds, passes its tests, runs locally and deploys to Cloudflare Workers with sign-in for many people. You replace its two example tools. Its README has the provider, agent, policy and hosting steps filled in, and its starting policy holds every change for the approval of the person who connected the account.
 
-No code from this repository is required. Give your MCP server an `ALTER_AGENT_API_KEY` and route every provider API call through the Alter SDK (`agent.proxyRequest` in TypeScript, `agent.proxy_request` in Python). Follow [Build a multi-user server](https://docs.alterauth.com/guides/build-a-multi-user-server) or connect the [Alter MCP server](https://docs.alterauth.com/mcp) to scaffold it with your AI client.
+**[Build an MCP server for any provider](docs/build-a-server.md)** walks through the rest: finding the provider's API calls, writing tools, choosing what to hold for approval, checking the rules, hosting, and keeping your copy up to date. It covers API-key providers, GraphQL, and [adding this to an MCP server you already have](docs/build-a-server.md#if-you-already-have-an-mcp-server), in TypeScript or Python.
 
 ## Hosting & Enterprise / Company IdP
 
@@ -147,6 +131,7 @@ No code from this repository is required. Give your MCP server an `ALTER_AGENT_A
 
 ## Docs & contributing
 
+- [Build an MCP server for any provider](docs/build-a-server.md) — from one command to a hosted server with approvals
 - [Hosted OAuth 2.1 sign-in & security model](docs/hosted-sign-in.md) — consent flow, trust boundaries, token lifetimes
 - [Identity provider quickstart](docs/idp-quickstart.md) — Alter Accounts in a few clicks, or a free-tier Auth0 / Okta tenant
 - [Hosted deployment checklist](docs/deploy-hosted.md) — every step to run the servers on Cloudflare, and the sign-in check
