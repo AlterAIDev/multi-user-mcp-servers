@@ -50,6 +50,8 @@ Follow steps 1 to 4 of the new package's `README.md`. They are filled in for you
 
 **Give the agent every scope the server asks for.** That is every scope configured on the provider in Alter (for Google, the `scopes` in `src/worker.ts`). If one is missing, people see "This server is not set up to connect accounts yet" when they connect.
 
+`pnpm check:setup` in step 5 checks this for you.
+
 ## 4. Write the tools
 
 Replace `list_items` and `create_item` in `src/server.ts`. Every tool calls the provider through `caller.proxy`:
@@ -112,6 +114,14 @@ Rules can also match a family: `read`, `write`, `send`, `delete`, `payment` or `
 
 Add `--user <app-user-id>` in place of `--agent` (`alter end-users list --app <app-id>` shows the ids). See [each person's own limits](../packages/stripe-mcp#each-persons-own-stripe-api-key-instead-of-oauth) for a refund limit, and [Set policies](https://docs.alterauth.com/guides/set-policies) for spending limits, time windows, allowed recipients and rate limits.
 
+### Check the setup
+
+```bash
+pnpm check:setup --app <app-id> asana-mcp
+```
+
+This compares the provider, the agent and the rules on your Alter app with the package's README, and prints the command that fixes each difference. It only reads. The tests can't do this for you: they use a stand-in provider, so they pass whatever your app looks like.
+
 ### Check the rules
 
 Once an account is connected, ask Alter what it would do with a call, without making it:
@@ -147,6 +157,18 @@ Follow the [hosted deployment checklist](deploy-hosted.md). The sign-in pages ar
 | `sameAccountAsSignIn` | Optional: accept only the account whose email the person signed in with. Google only |
 
 Set `ALTER_KEY_PROVIDER` to the managed secret's slug for an API-key server. [How sign-in works](hosted-sign-in.md) has the security model.
+
+## When you change a tool
+
+A server's code, its README and its settings in Alter change separately. A new tool that needs another scope or rule passes every test, deploys, and then fails for people, or runs without the approval you meant it to have. So when a tool starts making a new API call:
+
+1. **Update the package's README in the same change:** the scopes in steps 2 and 3, and the rules in step 5.
+2. **Add the scope at the provider, then to the agent, then to the provider in Alter.** In that order, nobody is refused in between.
+3. **Update the rules.** Saved rules don't follow the README. A rule that holds every `write` also holds harmless steps, such as uploading a file before the post that uses it, and a tool that makes several calls stops at the first one held.
+4. **Run `pnpm check:setup`**, then deploy.
+5. **Tell people to connect again** if you added a scope. Their existing connection doesn't have it.
+
+Run `pnpm check:setup` from time to time even when nothing changed, because settings can also be changed in the portal.
 
 ## Keep it up to date
 

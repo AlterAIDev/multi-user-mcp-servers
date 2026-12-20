@@ -10,8 +10,9 @@
   "scripts": {
     "build": "pnpm -r run build",
     "typecheck": "pnpm -r run typecheck",
-    "test": "node scripts/check-shared.mjs && node --test scripts/check-hosted.test.mjs scripts/new-server.test.mjs && pnpm -r run test",
+    "test": "node scripts/check-shared.mjs && node --test scripts/check-hosted.test.mjs scripts/check-setup.test.mjs scripts/new-server.test.mjs && pnpm -r run test",
     "check:hosted": "node scripts/check-hosted.mjs",
+    "check:setup": "node scripts/check-setup.mjs",
     "new-server": "node scripts/new-server.mjs"
   },
   "devDependencies": {

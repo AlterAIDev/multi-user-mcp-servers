@@ -41,7 +41,21 @@ https://backend.alterauth.com/sdk/oauth/connect/callback
 - **Every server except the Google ones** asks for every scope configured on its provider in Alter. Its agent's allowlist needs all of them, including any you add beyond the README's list: GitHub configured with `user:email` as well as `repo` and `read:user` needs `user:email` on the agent too. When you add a scope to a provider, add it to the agent in the same sitting.
 - **The Google servers** share one provider, `google`: give it every scope the Google servers you run list (Gmail's, Calendar's and Drive's), and each agent only its own. Each Google server narrows its access to its own scopes, so its agent's allowlist needs nothing more. The portal may still note that an agent's allowlist does not cover all of the provider's scopes: that is expected here.
 
-To check, compare `alter providers list --app <app-id> --output json` (each provider's `scopes`) with `alter agents show --app <app-id> --agent <agent-id> --output json` (the agent's `scopes`).
+To check every server's provider, agent and rules against its README:
+
+```bash
+pnpm check:setup --app <app-id>
+```
+
+It only reads, and prints the command that fixes each difference:
+
+```
+ok     gmail-mcp  google, agent gmail-agent
+FAIL   jira-mcp: atlassian does not have write:jira-work, so the tools that need it fail. ...
+warn   x-mcp: the README's rule "Approve every post, like and repost" is not on x-agent as written. ...
+```
+
+Run it before every deploy. A server can gain a tool that needs another scope or rule, and nothing on your app changes with it. Add `--agent <server>=<agent>` if an agent's name doesn't say which server it is for.
 
 **Let other people connect.** A provider's OAuth app often starts out usable only by the people who made it. For a server other people use:
 

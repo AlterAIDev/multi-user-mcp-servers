@@ -38,13 +38,13 @@ You need an Alter account and the [`alter` CLI](https://docs.alterauth.com/refer
 
 **1. An Alter app with an identity provider** (Alter Accounts, Auth0, Clerk, Okta, WorkOS, Entra ID, or another OIDC provider). See [identity providers](https://docs.alterauth.com/admin/identity-provider) or the [identity provider quickstart](https://github.com/AlterAIDev/multi-user-mcp-servers/blob/main/docs/idp-quickstart.md).
 
-**2. Linear as a provider.** Create a Linear OAuth app under [Linear API Settings](https://linear.app/settings/api/applications/new), add Alter's redirect URI (`https://backend.alterauth.com/sdk/oauth/connect/callback`), and add Linear (`linear`) to your Alter app with scopes `read`, `write`, `issues:create`, and `comments:create`. See [Linear provider setup](https://docs.alterauth.com/reference/oauth-providers/linear).
+**2. Linear as a provider.** Create a Linear OAuth app under [Linear API Settings](https://linear.app/settings/api/applications/new), add Alter's redirect URI (`https://backend.alterauth.com/sdk/oauth/connect/callback`), and add Linear (`linear`) to your Alter app with the scopes `read` and `write`. `write` covers creating issues and comments. See [Linear provider setup](https://docs.alterauth.com/reference/oauth-providers/linear).
 
 **3. An agent.** The key is printed once, in the `api_key` field:
 
 ```bash
 alter agents create --app <app-id> --name linear-agent \
-  --scopes '{"linear":["read","write","issues:create","comments:create"]}' \
+  --scopes '{"linear":["read","write"]}' \
   --output json | jq -r '.api_key'
 ```
 
