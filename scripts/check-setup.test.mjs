@@ -53,7 +53,7 @@ test("a scope missing from the provider fails, with the command that adds it to 
   const [fail, ...rest] = checkX(without).fails;
   assert.equal(rest.length, 0);
   assert.match(fail, /^twitter does not have media\.write, so the tools that need it fail\. Allow it in the OAuth app at twitter/);
-  assert.match(fail, /alter providers update --app app-1 --provider twitter --scopes tweet\.read,tweet\.write,users\.read,like\.write,offline\.access,media\.write\n/);
+  assert.match(fail, /alter providers update --app app-1 --provider twitter --scopes tweet\.read,tweet\.write,users\.read,like\.write,offline\.access,media\.write --fields provider_id,scopes\n/);
 
   const [shared] = checkX((live) => {
     without(live);
