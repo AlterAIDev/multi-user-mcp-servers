@@ -55,7 +55,7 @@ FAIL   jira-mcp: atlassian does not have write:jira-work, so the tools that need
 warn   x-mcp: the README's rule "Approve every post, like and repost" is not on x-agent as written. ...
 ```
 
-Run it before every deploy. A server can gain a tool that needs another scope or rule, and nothing on your app changes with it. Add `--agent <server>=<agent>` if an agent's name doesn't say which server it is for.
+Run it before every deploy. A server can gain a tool that needs another scope or rule, and nothing on your app changes with it. When you replace a server's rules, delete the old ones: a rule left behind can still refuse what the new ones allow, and the check warns about it. Add `--agent <server>=<agent>` if an agent's name doesn't say which server it is for.
 
 **Let other people connect.** A provider's OAuth app often starts out usable only by the people who made it. For a server other people use:
 

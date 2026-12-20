@@ -8,8 +8,8 @@
 // For each server it then checks, in the app:
 //   - the provider (or managed secret) exists, is active, and has every scope the server needs,
 //   - the agent may use every scope the server asks people for,
-//   - each recommended rule applies to the agent. A different rule may be your choice, so this
-//     is a warning.
+//   - each recommended rule applies to the agent, and no other rule does. A different or extra
+//     rule may be your choice, so this is a warning.
 //
 // It only reads, through the `alter` CLI you are signed in to. It cannot see settings at the
 // provider, such as whether its OAuth app lets other people connect.
@@ -164,14 +164,24 @@ export function checkServer({ folder, setups, narrowed, live, app = "<app-id>", 
   }
 
   const applied = live.rules.filter((rule) => appliesTo(rule, agent, setup));
+  const same = (rule, other) => other.rule_type === rule.type && comparable(other.rule_body, agent.id) === comparable(rule.body, agent.id);
+  const extra = applied.filter((other) => !setup.rules.some((rule) => same(rule, other)));
+  let differs = false;
   for (const rule of setup.rules) {
-    const wanted = comparable(rule.body, agent.id);
-    if (applied.some((other) => other.rule_type === rule.type && comparable(other.rule_body, agent.id) === wanted)) continue;
-    const others = applied.filter((other) => other.rule_type === rule.type).map((other) => `"${other.name}" ${JSON.stringify(other.rule_body.when ?? other.rule_body)}`);
+    if (applied.some((other) => same(rule, other))) continue;
+    differs = true;
+    const others = extra.filter((other) => other.rule_type === rule.type).map((other) => `"${other.name}" ${JSON.stringify(other.rule_body.when ?? other.rule_body)}`);
     warnings.push(
       `the README's rule "${rule.name}" is not on ${agent.name} as written. Keep yours if you chose it.\n` +
         `README: ${JSON.stringify(rule.body.when ?? rule.body)}\n` +
         `App:    ${others.join("\n        ") || "no rule of this type"}`,
+    );
+  }
+  // An older rule left beside the new ones can still refuse or hold what they allow.
+  if (!differs && extra.length > 0) {
+    warnings.push(
+      `${agent.name} also has ${extra.length === 1 ? "a rule" : "rules"} the README does not. Keep ${extra.length === 1 ? "it" : "them"} if you chose ${extra.length === 1 ? "it" : "them"}, and check that the tools still work:\n` +
+        extra.map((rule) => `"${rule.name}" (${rule.rule_type}) ${JSON.stringify(rule.rule_body.when ?? rule.rule_body)}`).join("\n"),
     );
   }
   return { folder, what, agent: agent.name, fails, warnings };

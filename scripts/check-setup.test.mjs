@@ -114,6 +114,15 @@ test("a rule that differs, is off, or excludes the agent is a warning; one set o
     assert.deepEqual(checkX((live) => (approval(live).bindings = include(binding))).warnings, []);
 });
 
+test("a rule the README does not have is a warning: it can refuse what the others allow", () => {
+  const old = { name: "No reads", rule_type: "json_match", enabled: true, rule_body: { when: { family: ["read"] }, effect: "deny" } };
+  const { fails, warnings } = checkX((live) => live.rules.push({ ...old, bindings: onAgent }));
+  assert.deepEqual(fails, []);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /gtm-x also has a rule the README does not.*\n"No reads" \(json_match\) \{"family":\["read"\]\}$/);
+  assert.deepEqual(checkX((live) => live.rules.push({ ...old, bindings: onAgent, enabled: false })).warnings, []);
+});
+
 test("finds the server's agent by name, skips a server without one, and never guesses between several", () => {
   const rename = (...names) => (live) => (live.agents = names.map((name, i) => ({ ...live.agents[0], id: `a${i + 1}`, name })));
   assert.equal(checkX(rename("other", "x-agent")).agent, "x-agent");
