@@ -83,7 +83,13 @@ echo '{"when": {"method": ["DELETE"]}, "effect": "deny"}' | \
 
 These rules go by HTTP method, so they work for every provider. If __NAME__ reads with `POST`, or you want to hold only some changes, see [choosing a policy](https://github.com/AlterAIDev/multi-user-mcp-servers/blob/main/docs/build-a-server.md#5-add-the-controls).
 
-**6. Connect your MCP client.** Run `pnpm install && pnpm build` at the repository root, then:
+**6. Check the setup.** This compares the provider, agent and rules on your Alter app with the steps above, and prints the command that fixes each difference. It only reads. Keep this README's scopes and rules up to date as you change the tools, and run it again:
+
+```bash
+pnpm check:setup --app <app-id> __FOLDER__
+```
+
+**7. Connect your MCP client.** Run `pnpm install && pnpm build` at the repository root, then:
 
 ```bash
 claude mcp add __AGENT__ --env ALTER_AGENT_API_KEY=<agent key> -- node <path to the repository>/packages/__FOLDER__/dist/index.js

@@ -9,6 +9,7 @@ import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
+import { readServer } from "./check-setup.mjs";
 import { newServer } from "./new-server.mjs";
 
 const run = promisify(execFile);
@@ -56,6 +57,13 @@ for (const [what, options] of Object.entries(CASES)) {
       assert.doesNotMatch(read(target, file).replaceAll("utm_source=github", "").replace(/"source": "github"|\.github|github\.com/g, ""), /github-mcp|"github"|GitHub/, `${file}: left over from the server it was copied from`);
     }
     assert.match(read(target, "wrangler.jsonc"), new RegExp(`"name": "alter-${folder}"`));
+
+    // pnpm check:setup reads what the server needs from this README.
+    const { setups, narrowed } = readServer(root, folder);
+    assert.equal(setups.length, 1);
+    assert.deepEqual(narrowed, options.provider === "google" ? options.scopes : undefined);
+    assert.equal(setups[0].secret ?? setups[0].provider, options.provider);
+    assert.equal(setups[0].rules.length, 2);
 
     const [approve, block] = policies(read(target, "README.md"));
     assert.deepEqual(approve.when, { method: ["POST", "PUT", "PATCH"] });

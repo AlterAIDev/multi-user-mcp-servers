@@ -139,7 +139,10 @@ Next:
   1. pnpm install && pnpm --filter ./packages/${folder} test     it passes as it is
   2. Replace the two example tools in packages/${folder}/src/server.ts, with their tests and the README's tables
   3. Follow packages/${folder}/README.md: provider, agent, policy, client
-  4. Host it for other people: docs/deploy-hosted.md
+  4. pnpm check:setup --app <app-id> ${folder}     compares your Alter app with that README
+  5. Host it for other people: docs/deploy-hosted.md
+
+Run step 4 again whenever a tool needs a new scope or rule.
 
 The whole path: docs/build-a-server.md`);
   } catch (error) {
