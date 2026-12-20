@@ -136,7 +136,7 @@ export function checkServer({ folder, setups, narrowed, live, app = "<app-id>", 
             : `Allow ${them} in the OAuth app at ${setup.provider}, then:`;
         fails.push(
           `${setup.provider} does not have ${lacking.join(", ")}, so the tools that need ${them} fail. ${first}\n` +
-            `alter providers update --app ${app} --provider ${setup.provider} --scopes ${[...provider.scopes, ...lacking].join(",")} --fields provider_id,scopes\n` +
+            `alter providers update --app ${app} --provider ${setup.provider} --scopes ${[...provider.scopes, ...lacking].join(",")} --fields breaking_changes\n` +
             "People who already connected must connect again.",
         );
       }
